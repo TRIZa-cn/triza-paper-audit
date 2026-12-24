@@ -1,0 +1,26 @@
+{
+  "name": "triza-paper-audit",
+  "version": "1.0.0",
+  "description": "Local-first, 100% offline scientific manuscript & data integrity auditor (hardware roofline, PubPeer GRIM/PRNG-curve forensics, document provenance, citation & idea-overlap checks — zero cloud upload, zero trade-secret leakage).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "triza-paper-audit": "./bin/paper-audit.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "academic-integrity",
+    "paper-audit",
+    "offline",
+    "local-first",
+    "pubpeer",
+    "grim",
+    "provenance",
+    "triza"
+  ],
+  "license": "Apache-2.0"
+}
