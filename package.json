@@ -1,7 +1,7 @@
 {
   "name": "triza-paper-audit",
-  "version": "1.0.0",
-  "description": "Local-first, 100% offline scientific manuscript & data integrity auditor (hardware roofline, PubPeer GRIM/PRNG-curve forensics, document provenance, citation & idea-overlap checks — zero cloud upload, zero trade-secret leakage).",
+  "version": "1.0.1",
+  "description": "Local-first, 100% offline scientific manuscript & data integrity auditor (statcheck, GRIM/GRIMMER, Carlisle RCT baseline, SPRITE reconstruction, MT19937 RNG seed matching, FDRS digit screening, PaperGuard-style pHash/copy-move/EXIF image forensics, hardware roofline, and document provenance — zero cloud upload).",
   "type": "module",
   "engines": {
     "node": ">=20"

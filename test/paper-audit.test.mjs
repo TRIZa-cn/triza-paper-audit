@@ -7,6 +7,14 @@ import {
   auditCitationsAndIdeaOverlap,
   auditDocumentProvenance,
   auditPubPeerAndCurveForensics,
+  auditStatcheck,
+  auditGrimmer,
+  auditCarlisleBaseline,
+  auditSprite,
+  auditRngSequenceMatch,
+  auditFdrsDigitScreening,
+  auditImageForensics,
+  MT19937,
   runBylineIntegrityAudit,
 } from "../bin/paper-audit.mjs";
 
@@ -158,3 +166,134 @@ test("master integrity gate quarantines hard contradictions and passes clean hon
   assert.equal(clean.creditStatus, "eligible_for_attribution");
 });
 
+
+test("v1.0.1 statcheck detects APA decision errors & passes accurate t/F/r/chi2/Z statistics", () => {
+  // t(28) = 1.45 has true two-tailed p = 0.158 (non-significant!), falsely reported as p = .032 -> DECISION ERROR!
+  // F(2, 45) = 4.20 has true p = 0.0213 (accurate!)
+  const res = auditStatcheck("Experiment 1 found t(28) = 1.45, p = .032 and F(2, 45) = 4.20, p = .021, r(30) = 0.12, p < .01.");
+  assert.ok(res.hard.some((x) => x.code === "STATCHECK_DECISION_ERROR" && x.metrics.type === "t"));
+  assert.ok(res.hard.some((x) => x.code === "STATCHECK_DECISION_ERROR" && x.metrics.type === "r"));
+  const fEntry = res.parsed.find((x) => x.type === "F");
+  assert.ok(fEntry && !fEntry.inconsistent);
+});
+
+test("v1.0.1 GRIMMER detects impossible SD for integer sample & passes valid integer SD", () => {
+  // N=5, values [1,2,3,4,5] -> mean=3.00, sum=15, sd=sqrt(10/4)=1.5811 -> 1.58 is VALID!
+  // N=5, mean=3.00, sd=1.50 -> (n-1)*sd^2 = 9.0, S=15, Q=45+9=54 (even!), while S=15 (odd!) -> PARITY IMPOSSIBLE!
+  const bad = auditGrimmer([{ label: "ImpossibleSD", n: 5, reportedMean: 3.00, reportedSd: 1.50 }]);
+  assert.ok(bad.hard.some((x) => x.code === "GRIMMER_INCONSISTENT_SD"));
+
+  const ok = auditGrimmer([{ label: "ValidSD", n: 5, reportedMean: 3.00, reportedSd: 1.58 }]);
+  assert.equal(ok.hard.length, 0);
+});
+
+test("v1.0.1 Carlisle detects Fujii-style overly-similar fabricated baselines & randomization failure", () => {
+  const fabricatedBalanced = auditCarlisleBaseline([
+    {
+      name: "FujiiStyleFake",
+      variables: Array.from({ length: 12 }, (_, i) => ({
+        name: `Var${i}`,
+        mean1: 50.0, sd1: 10.0, n1: 50,
+        mean2: 50.02, sd2: 10.0, n2: 50, // p ~ 0.992 across 12 variables!
+      })),
+    },
+  ]);
+  assert.ok(fabricatedBalanced.hard.some((x) => x.code === "CARLISLE_FABRICATED_SIMILARITY_EXTREME"));
+
+  const brokenRand = auditCarlisleBaseline([
+    {
+      name: "BrokenRandomization",
+      variables: Array.from({ length: 10 }, (_, i) => ({
+        name: `Var${i}`,
+        mean1: 50.0, sd1: 8.0, n1: 50,
+        mean2: 58.0, sd2: 8.0, n2: 50, // p < 1e-5 across 10 variables!
+      })),
+    },
+  ]);
+  assert.ok(brokenRand.hard.some((x) => x.code === "CARLISLE_RANDOMIZATION_FAILURE_EXTREME"));
+
+  const cleanUniform = auditCarlisleBaseline([
+    {
+      name: "CleanRCT",
+      variables: [0.12, 0.34, 0.51, 0.67, 0.83, 0.25, 0.74, 0.46].map((pValue, i) => ({ name: `V${i}`, pValue })),
+    },
+  ]);
+  assert.equal(cleanUniform.hard.length, 0);
+  assert.equal(cleanUniform.anomalies.length, 0);
+});
+
+test("v1.0.1 SPRITE flags mathematically impossible SD & Ivermectin-style extreme bimodal reconstruction", () => {
+  // N=20 on [1, 5], mean=3.00 -> Popoviciu max SD = sqrt((5-3)*(3-1)*20/19) = 2.052; SD=2.60 is impossible!
+  const impossible = auditSprite([{ label: "TooLargeSD", n: 20, reportedMean: 3.00, reportedSd: 2.60, minVal: 1, maxVal: 5 }]);
+  assert.ok(impossible.hard.some((x) => x.code === "SPRITE_IMPOSSIBLE_DISTRIBUTION"));
+
+  // Extreme bimodal: N=20 on [9, 25], mean=17.0, 10x9 + 10x25 -> exact SD = sqrt(1280/19) = 8.2078 -> 8.21 (zero interior!)
+  const bimodal = auditSprite([{ label: "HollowBimodal", n: 20, reportedMean: 17.00, reportedSd: 8.21, minVal: 9, maxVal: 25 }]);
+  assert.equal(bimodal.hard.length, 0);
+  assert.ok(bimodal.anomalies.some((x) => x.code === "SPRITE_EXTREME_BIMODAL_ALERT"));
+
+  // Normal interior distribution: N=20 on [1, 7], mean=4.00, SD=1.30
+  const normal = auditSprite([{ label: "NormalScale", n: 20, reportedMean: 4.00, reportedSd: 1.30, minVal: 1, maxVal: 7 }]);
+  assert.equal(normal.hard.length, 0);
+  assert.equal(normal.anomalies.length, 0);
+});
+
+test("v1.0.1 RNG matcher detects exact MT19937 default-seed sequence (seed=42)", () => {
+  const mt = new MT19937(42);
+  // Skip 3 values then take 10 scaled to [10, 20]
+  for (let i = 0; i < 3; i++) mt.random53();
+  const fakeData = Array.from({ length: 10 }, () => Number((10 + 10 * mt.random53()).toFixed(4)));
+
+  const caught = auditRngSequenceMatch([{ name: "FakeTableCol", values: fakeData, rangeMin: 10, rangeMax: 20, tolerance: 1e-3 }]);
+  assert.ok(caught.hard.some((x) => x.code === "DEFAULT_RNG_SEED_MATCH" && x.metrics.seed === 42 && x.metrics.offset === 3));
+
+  const honest = auditRngSequenceMatch([{ name: "NonMatch", values: [11.1, 14.9, 12.3, 18.7, 15.2, 19.4, 10.8, 16.1], rangeMin: 10, rangeMax: 20 }]);
+  assert.equal(honest.hard.length, 0);
+});
+
+test("v1.0.1 FDRS flags fabricated 0/5-biased digits & passes natural continuous digits", () => {
+  const fake = Array.from({ length: 60 }, (_, i) => Number((10 + (i % 7) + (i % 2 === 0 ? 0.00 : 0.05)).toFixed(2)));
+  const flagged = auditFdrsDigitScreening([{ name: "FabricatedDigits", values: fake, decimals: 2 }]);
+  assert.ok(flagged.anomalies.some((x) => x.code === "FDRS_HIGH_FABRICATION_RISK"));
+  assert.ok(flagged.reports[0].fdrsRiskScore >= 0.65);
+
+  // Natural continuous-looking pseudo-empirical decimals with well-spread last digits
+  const mt = new MT19937(98765);
+  const natural = Array.from({ length: 80 }, () => Number((10 + 50 * mt.random53()).toFixed(2)));
+  const clean = auditFdrsDigitScreening([{ name: "NaturalDigits", values: natural, decimals: 2 }]);
+  assert.equal(clean.anomalies.length, 0);
+});
+
+test("v1.0.1 PaperGuard-style Image Forensics detects pHash reuse, intra-image copy-move & Photoshop EXIF", () => {
+  const w = 64;
+  const h = 64;
+  const imgA = new Float64Array(w * h);
+  const imgB = new Float64Array(w * h);
+  const imgDistinct = new Float64Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Rich textured pattern
+      const v = 128 + 80 * Math.sin(x * 0.25) * Math.cos(y * 0.2) + 30 * Math.sin((x + y) * 0.4);
+      imgA[y * w + x] = v;
+      // imgB: brightness-shifted clone of imgA (pHash must still catch!)
+      imgB[y * w + x] = Math.min(255, v * 0.92 + 12);
+      // imgDistinct: completely different spatial pattern
+      imgDistinct[y * w + x] = 128 + 90 * Math.cos((x * x - y * y) * 0.01);
+    }
+  }
+  // Inject a 20x20 copy-move cloned patch inside imgDistinct from (4,4) -> (36,36)
+  for (let dy = 0; dy < 20; dy++) {
+    for (let dx = 0; dx < 20; dx++) {
+      imgDistinct[(36 + dy) * w + (36 + dx)] = imgDistinct[(4 + dy) * w + (4 + dx)];
+    }
+  }
+
+  const res = auditImageForensics([
+    { name: "Fig2A", width: w, height: h, gray: imgA, metadata: { Software: "Adobe Photoshop 2026" } },
+    { name: "Fig5C_Reused", width: w, height: h, gray: imgB },
+    { name: "Fig6_CopyMoved", width: w, height: h, gray: imgDistinct },
+  ]);
+  assert.ok(res.hard.some((x) => x.code === "CROSS_IMAGE_PHASH_DUPLICATION"));
+  assert.ok(res.hard.some((x) => x.code === "IMAGE_COPY_MOVE_DUPLICATION"));
+  assert.ok(res.warns.some((x) => x.code === "IMAGE_EDITING_SOFTWARE_METADATA"));
+});

@@ -1,31 +1,41 @@
-# triza-paper-audit (`v1.0.0`, Apache-2.0)
+# triza-paper-audit (`v1.0.1`)
 
-> **100% 本地离线运行的未发表论文与实验数据诚信审计插件（Zero Cloud Upload · Zero Trade-Secret Leakage）**
+**100% Local-First, Zero-Cloud, Deterministic Scientific Manuscript & Data Integrity Auditor** (Apache-2.0).
 
-针对高校导师、科研团队及企业研发人员在**投稿前 / 保密期内审核本地未发表论文**的痛点——不愿把涉密论文、专利底稿或商业实验数据上传到第三方云端 AI——`triza-paper-audit` 将 `triza-byline v1.0.2` 的全部确定性法医级核查算法抽离为**零外网依赖、零 LLM API 调用的本地 CLI 与 Agent 插件**。
+Built for authors, PIs, peer reviewers, and journal editors who need to audit unpublished manuscripts, raw tables, and figures **strictly offline on their local machine** without leaking unpublished ideas, trade secrets, or student drafts to third-party cloud APIs.
 
-## 核心核查能力（7 大确定性引擎）
+---
 
-1. **硬件物理极限核查（Hardware & Bandwidth Roofline）**：拦截违背芯片理论算力峰值（如 Jetson Orin NX / RTX / A100 / H100 TOPS 上限）、显存带宽延迟下限及不存在的显卡型号（如 `RTX 5080 Ti`）。
-2. **数值算术与合成表核查**：校验 `F1 = 2PR/(P+R)`、行均值、单位方差投影下界 `MSE ≥ 1 − cos²`，检测 Rank-1 准加性合成矩阵（`R² ≥ 0.99` + 100% 零逆转）、多行精确常数差、粗离散格点与克隆重复行。
-3. **PubPeer 与 ETH-SRI (ICLR 2027) 曲线法医核查**：内置 **GRIM 整数均值可行性检验**、**训练曲线均值-种子算术错配与 i.i.d. 白噪声 PRNG 残差检测**、尾数卡方偏态检验、以及 Cabanac 论文工厂“扭曲短语（Tortured Phrases）”扫描。
-4. **文档来源与溯源一致性核查**：**不盲信用户自报来源**；核对内容 SHA-256 摘要、要求规范外部锚点（DOI / arXiv / RFC / URL）、检查元数据作者不匹配与 1 秒内批量编译集群异常。
-5. **未删占位符与本地路径泄露扫描**：拦截 `0.9xxx`、`x.xxx`、`placeholder CSV`、未改会议模板标题、`????` 畸形 BibTeX 及本机文件路径泄露。
-6. **引用 1-to-1 对账与规范想法重叠探针**：检查未引参考文献、悬空引用、重复文献，并基于 **TRIZ 受控签名 + 上游前驱 Jaccard 重合度**提示潜在未归因想法重叠。
-7. **非定罪式隔离门禁**：发现硬矛盾时输出 `BLOCK_HARD_CONTRADICTION` 与明确的 `E1-t` 原始证据核查清单（训练日志 / `tegrastats` / 混淆矩阵），坚持用可复验事实说话，不武断定罪。
+## Forensic Detection Modules (`v1.0.1`)
 
-## 快速使用（完全离线）
+| Dimension | Module / Function | What It Catches | Severity |
+| :--- | :--- | :--- | :---: |
+| **Statistical Reporting Consistency** | `auditStatcheck(text)` | Parses APA `t(df)`, `F(df1,df2)`, `r(df)`, `χ²(df)`, `Z` + reported `p`; recomputes exact two-tailed *p*-values and flags **Decision Errors** (significance reversal) and rounding mismatches | `HARD` / `WARN` |
+| **Integer Mean & SD Feasibility** | `auditPubPeerAndCurveForensics` (**GRIM**) + `auditGrimmer` (**GRIMMER**) | Mathematical impossibility of reported mean (`GRIM`) and standard deviation (`GRIMMER`, integer sum-of-squares parity & variance bounds) for integer-scale samples ($N \le 100$) | `HARD` |
+| **RCT Baseline Uniformity** | `auditCarlisleBaseline` (**Carlisle Method**) | Welch *t*-test baseline *p*-values combined via Stouffer $Z$ & two-sided Fisher test; catches Fujii/Saitoh-style overly-balanced fabricated arms ($p_{\text{sim}} < 10^{-4}$) and randomization failure ($p_{\text{diff}} < 10^{-4}$) | `HARD` / `ANOMALY` |
+| **Summary-Stat Reconstruction** | `auditSprite` (**SPRITE**) | Iteratively reconstructs valid integer distributions matching `(N, mean, SD, min, max)`; flags impossible distributions and Ivermectin-style hollow bimodal polarization ($\ge 85\%$ pinned to extremes) | `HARD` / `ANOMALY` |
+| **Default-Seed PRNG Matching** | `auditRngSequenceMatch` | Exact 32-bit **MT19937** (NumPy / Python / MATLAB `rng('default')` compatible) sequence matching across common seeds (`0, 1, 42, 123, 1234, 2020–2026`, offsets `0..64`) | `HARD` |
+| **Digit Randomness Screening** | `auditFdrsDigitScreening` (**FDRS**) | Multi-feature digit forensics: last-digit Shannon entropy, KL divergence, $\chi^2$, leading-digit Benford KL, adjacent two-decimal Cramer's $V$, 0/5 digit preference index, and calibrated logistic risk score | `ANOMALY` |
+| **Image Forensics (PaperGuard-style)** | `auditImageForensics` | Pure-JS PNG decoder + **64-bit 2D-DCT pHash** cross-figure duplication (Hamming $\le 8$), **intra-image copy-move** textured block-shift clustering, and PNG/JPEG EXIF editing-software metadata (`Photoshop/GIMP`) | `HARD` / `WARN` |
+| **Engineering & ML Forensics** | `auditHardwareRoofline`, `auditMetricsTable`, `auditPubPeerAndCurveForensics` | GPU TOPS & HBM bandwidth roofline violations, `F1`/`Avg`/`MSE ≥ 1-cos²`, Rank-1 synthetic tables, constant offsets, discrete lattices, cloned rows, ETH-SRI mean-vs-seed & white-noise PRNG residual autocorrelation, Cabanac tortured phrases | `HARD` / `ANOMALY` |
+| **Provenance & Idea Overlap** | `auditDocumentProvenance`, `auditCitationsAndIdeaOverlap` | Content SHA-256 verification, verifiable DOI/arXiv/RFC/URL anchor check, metadata author/timestamp mismatch, 1s batch-compile clusters, citation 1-to-1 reconciliation, and canonical idea-overlap detection | `HARD` / `WARN` |
+
+---
+
+## Quick Start (100% Offline)
 
 ```bash
-# 1. 运行内置自测
-node --test
-
-# 2. 对本地待审论文的 JSON 审计清单执行离线核查
-node bin/paper-audit.mjs --input ./audit-spec.json --out ./audit-report.json
-
-# 3. 直接扫描本地纯文本/Markdown草稿中的占位符、扭曲短语与路径泄露
-node bin/paper-audit.mjs --text-file ./draft.md
+npm test
+node bin/paper-audit.mjs --input manuscript_audit_spec.json --out audit_report.json
 ```
 
-## 开源协议
-Apache License 2.0（详见 `LICENSE`）。
+### Recommended Layered Screening Workflow
+1. **Batch First Pass**: run `statcheck` + `GRIM` / `GRIMMER` + `auditMetricsTable` + `auditTextAndPlaceholders` on the manuscript text & tables.
+2. **Targeted Deep Check**: apply `SPRITE` reconstruction and `Carlisle` RCT baseline screening to flagged papers.
+3. **Raw Data & Figure Forensics**: when raw tables or figure files are available, layer `FDRS`, `MT19937 RNG` sequence matching, and `auditImageForensics` (pHash + copy-move + EXIF).
+4. **Honest Boundaries**: `GRIM/GRIMMER/SPRITE` apply strictly to integer-valued scales; `Carlisle` has limited single-study sensitivity at $p < 10^{-4}$; `statcheck` requires APA-formatted test strings. Every `HARD` finding triggers `quarantined_pending_e1t_proof` rather than accusing authors—requesting raw logs, scripts, and uncropped instrument captures (`E1-t`) for resolution.
+
+---
+
+## License
+Apache-2.0 — Part of the **TRIZa / Ingenuity Commons** open scientific integrity suite (`https://github.com/TRIZa-cn`).

@@ -20,9 +20,35 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  auditStatcheck,
+  auditGrimmer,
+  auditCarlisleBaseline,
+  auditSprite,
+  auditRngSequenceMatch,
+  auditFdrsDigitScreening,
+  auditImageForensics,
+  MT19937,
+  computePHash64,
+  hammingDistance,
+} from "../lib/forensics-v101.mjs";
 
-export const AUDIT_SCHEMA = "triza.byline.integrity_audit.v1";
-export const BYLINE_AUDIT_VERSION = "1.0.2";
+export {
+  auditStatcheck,
+  auditGrimmer,
+  auditCarlisleBaseline,
+  auditSprite,
+  auditRngSequenceMatch,
+  auditFdrsDigitScreening,
+  auditImageForensics,
+  MT19937,
+  computePHash64,
+  hammingDistance,
+};
+
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.0.1";
+export const BYLINE_AUDIT_VERSION = "1.0.1";
+export const PAPER_AUDIT_VERSION = "1.0.1";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -542,19 +568,36 @@ export function runBylineIntegrityAudit(input = {}) {
   const pr = auditDocumentProvenance(input.provenance || {});
   const pp = auditPubPeerAndCurveForensics(input.forensics || {});
 
+  // v1.0.1 extended forensic suite: statcheck, GRIMMER, Carlisle, SPRITE, RNG, FDRS, Image Forensics
+  const sc = auditStatcheck(input.text || "", input.statcheckAlpha ?? 0.05);
+  const gm = auditGrimmer(input.forensics?.grimmerChecks || []);
+  const ca = auditCarlisleBaseline(input.forensics?.carlisleTrials || []);
+  const sp = auditSprite(input.forensics?.spriteChecks || []);
+  const rn = auditRngSequenceMatch(input.forensics?.rngSeries || []);
+  const fd = auditFdrsDigitScreening(input.forensics?.fdrsDatasets || []);
+  const im = auditImageForensics(input.images || []);
+
   const hardContradictions = [
     ...hw.hard,
     ...mt.hard,
     ...tx.hard,
     ...pr.hard,
     ...pp.hard,
+    ...sc.hard,
+    ...gm.hard,
+    ...ca.hard,
+    ...sp.hard,
+    ...rn.hard,
+    ...im.hard,
     ...ci.citationIssues.filter((x) => x.severity === "HARD"),
   ];
-  const statisticalAnomalies = [...mt.anomalies, ...pp.anomalies];
+  const statisticalAnomalies = [...mt.anomalies, ...pp.anomalies, ...ca.anomalies, ...sp.anomalies, ...fd.anomalies];
   const warnings = [
     ...hw.warns,
     ...tx.warns,
     ...pr.warns,
+    ...sc.warns,
+    ...im.warns,
     ...ci.citationIssues.filter((x) => x.severity !== "HARD"),
   ];
   const ideaOverlapAlerts = ci.ideaOverlapAlerts;
@@ -573,8 +616,11 @@ export function runBylineIntegrityAudit(input = {}) {
   if (hardContradictions.some((x) => x.code.includes("ROOFLINE"))) {
     requiredE1tEvidence.push("Raw hardware profiler logs (e.g., tegrastats / nsys) and kernel source verifying claimed throughput/latency.");
   }
-  if (statisticalAnomalies.length > 0 || hardContradictions.some((x) => /MISMATCH|MSE|GRIM|CLONED|CURVE/.test(x.code))) {
-    requiredE1tEvidence.push("Raw per-seed evaluation logs, confusion matrices, and unedited training curves reproducing reported aggregates.");
+  if (statisticalAnomalies.length > 0 || hardContradictions.some((x) => /MISMATCH|MSE|GRIM|GRIMMER|SPRITE|STATCHECK|CARLISLE|RNG|FDRS|CLONED|CURVE/.test(x.code))) {
+    requiredE1tEvidence.push("Raw per-seed / subject-level dataset, statistical scripts, and unedited logs reproducing reported summary statistics.");
+  }
+  if (im.hard.length > 0 || im.warns.length > 0) {
+    requiredE1tEvidence.push("Original uncropped raw instrument captures (TIFF/RAW/native plots) and source plotting scripts for flagged figures.");
   }
   if (pr.hard.length > 0 || pr.warns.length > 0) {
     requiredE1tEvidence.push("Authoritative source identifier (DOI/arXiv/RFC/URL) and matching SHA-256 content manifest verifying document provenance.");
@@ -603,6 +649,8 @@ export function runBylineIntegrityAudit(input = {}) {
   report.auditDigest = crypto.createHash("sha256").update(JSON.stringify(report)).digest("hex");
   return report;
 }
+
+export const runPaperIntegrityAudit = runBylineIntegrityAudit;
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2);
