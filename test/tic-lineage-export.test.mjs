@@ -23,7 +23,7 @@ const SAMPLE_PUBLISHED_SPEC = {
     "Transformer architectures have reshaped sequence modeling across natural language processing [1]. Earlier work on recurrent networks also discussed long-range dependencies [2].",
     "",
     "# 2. Methods",
-    "We adopt and extend the scaled dot-product multi-head self-attention mechanism from [1] inside our encoder architecture, initializing optimization with Adam as described in Kingma and Ba (2015).",
+    "We adopt and extend the scaled dot-product multi-head self-attention mechanism from [1] inside our encoder architecture, initializing optimization with Adam as described in Kingma and Ba (2015) and comparing against Arabi et al. (2025b).",
     "",
     "# 3. Results",
     "Our model outperforms the baseline on standard benchmarks with t(48) = 3.20, p = .0024.",
@@ -39,6 +39,7 @@ const SAMPLE_PUBLISHED_SPEC = {
       { id: 1, title: "Attention Is All You Need", year: 2017, authors: "Ashish Vaswani; Noam Shazeer", doi: "10.48550/arXiv.1706.03762" },
       { id: 2, title: "Long Short-Term Memory", year: 1997, authors: "Sepp Hochreiter; Jurgen Schmidhuber", doi: "10.1162/neco.1997.9.8.1735" },
       { id: 3, title: "Adam: A Method for Stochastic Optimization", year: 2015, authors: "Diederik P. Kingma; Jimmy Ba", doi: "10.48550/arXiv.1412.6980" },
+      { id: 4, title: "Seal: Semantic Aware Image Watermarking", year: 2025, year_suffix: "2025b", authors: "Kasra Arabi; Niv Cohen", doi: "10.1109/iccv.2025.16196" },
     ],
   },
   ticLineage: {
@@ -70,7 +71,7 @@ const SAMPLE_PUBLISHED_SPEC = {
 
 test("v1.1 E1-auto extraction computes exact CISH v2.2 score & skips References section", () => {
   const recs = extractE1FromManuscript(SAMPLE_PUBLISHED_SPEC);
-  assert.equal(recs.length, 3);
+  assert.equal(recs.length, 4);
 
   const byRef = new Map(recs.map((r) => [r.ref_id, r]));
   // Ref [1]: Intro (1 mention) + Methods (1 mention, method + substantive) => total=2, method=1, substantive=1 => 2 + 3 + 1.5 = 6.5
@@ -94,6 +95,12 @@ test("v1.1 E1-auto extraction computes exact CISH v2.2 score & skips References 
   assert.equal(r3.method_mentions, 1);
   assert.equal(r3.e1_auto_score, 5.5);
   assert.equal(r3.role_class, "E1-t_auto_core_candidate");
+
+  // Ref [4]: Author–Year with letter suffix "Arabi et al. (2025b)" inside Methods => score = 5.5
+  const r4 = byRef.get(4);
+  assert.equal(r4.total_mentions, 1);
+  assert.equal(r4.method_mentions, 1);
+  assert.equal(r4.role_class, "E1-t_auto_core_candidate");
 });
 
 test("v1.1 privacy gates: blocks unpublished drafts, hard-contradiction papers, and PII/secrets", () => {
@@ -122,7 +129,7 @@ test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 att
   const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
   assert.equal(report.version, "1.1.0");
   assert.equal(report.ticLineageSummary.exportEligible, true);
-  assert.equal(report.ticLineageSummary.e1CoreCandidates, 2);
+  assert.equal(report.ticLineageSummary.e1CoreCandidates, 3);
   assert.equal(report.ticLineageSummary.e1BackgroundCandidates, 1);
 
   const exp = buildTicLineageExport(SAMPLE_PUBLISHED_SPEC, report);
@@ -130,7 +137,7 @@ test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 att
   assert.equal(exp.blindBatch.schema, TIC_BLIND_BATCH_SCHEMA);
   assert.equal(exp.blindBatch.blind_mode, true);
   assert.equal(exp.blindBatch.machine_labels_hidden, true);
-  assert.equal(exp.blindBatch.item_count, 3);
+  assert.equal(exp.blindBatch.item_count, 4);
 
   // CRITICAL blind-review invariant: machine labels MUST NOT appear anywhere in blind_review_batch.json
   const blindRaw = JSON.stringify(exp.blindBatch);
@@ -159,7 +166,7 @@ test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 att
       ],
       { encoding: "utf8" }
     ).trim();
-    assert.equal(pyCheck, "blind_review_batch.json,e1_amendments.jsonl,e2_attestations.json,manifest.json | 3");
+    assert.equal(pyCheck, "blind_review_batch.json,e1_amendments.jsonl,e2_attestations.json,manifest.json | 4");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
