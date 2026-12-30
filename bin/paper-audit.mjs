@@ -32,6 +32,23 @@ import {
   computePHash64,
   hammingDistance,
 } from "../lib/forensics-v101.mjs";
+import {
+  TIC_EXPORT_MANIFEST_SCHEMA,
+  TIC_E1_AMENDMENT_SCHEMA,
+  TIC_BLIND_BATCH_SCHEMA,
+  TIC_E2_ATTESTATION_SCHEMA,
+  DEFAULT_TIC_ENDPOINT,
+  checkPublicExportEligibility,
+  parseSectionedParagraphs,
+  extractE1FromManuscript,
+  buildBlindMicroReviewBatch,
+  buildE2Attestations,
+  scanForPiiOrSecrets,
+  createDeterministicZipBuffer,
+  buildTicLineageExport,
+  writeTicLineageExport,
+  pushTicExportZip,
+} from "../lib/tic-lineage-export.mjs";
 
 export {
   auditStatcheck,
@@ -44,11 +61,26 @@ export {
   MT19937,
   computePHash64,
   hammingDistance,
+  TIC_EXPORT_MANIFEST_SCHEMA,
+  TIC_E1_AMENDMENT_SCHEMA,
+  TIC_BLIND_BATCH_SCHEMA,
+  TIC_E2_ATTESTATION_SCHEMA,
+  DEFAULT_TIC_ENDPOINT,
+  checkPublicExportEligibility,
+  parseSectionedParagraphs,
+  extractE1FromManuscript,
+  buildBlindMicroReviewBatch,
+  buildE2Attestations,
+  scanForPiiOrSecrets,
+  createDeterministicZipBuffer,
+  buildTicLineageExport,
+  writeTicLineageExport,
+  pushTicExportZip,
 };
 
-export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.0.1";
-export const BYLINE_AUDIT_VERSION = "1.0.1";
-export const PAPER_AUDIT_VERSION = "1.0.1";
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.1.0";
+export const BYLINE_AUDIT_VERSION = "1.1.0";
+export const PAPER_AUDIT_VERSION = "1.1.0";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -646,6 +678,21 @@ export function runBylineIntegrityAudit(input = {}) {
     ideaOverlapAlerts,
     requiredE1tEvidence,
   };
+  if (input.ticLineage) {
+    const elig = checkPublicExportEligibility(input, report);
+    const extracted = extractE1FromManuscript(input, elig.citingWork);
+    const localized = extracted.filter((r) => r.total_mentions > 0);
+    report.ticLineageSummary = {
+      offlineOnly: true,
+      exportEligible: elig.eligible,
+      eligibilityReasons: elig.reasons,
+      bibliographyScanned: extracted.length,
+      e1LocalizedEdges: localized.length,
+      e1CoreCandidates: localized.filter((r) => r.role_class === "E1-t_auto_core_candidate").length,
+      e1BackgroundCandidates: localized.filter((r) => r.role_class === "E1-t_auto_bg_candidate").length,
+      humanE2AttestationsSupplied: Array.isArray(input.ticLineage.humanAttestations) ? input.ticLineage.humanAttestations.length : 0,
+    };
+  }
   report.auditDigest = crypto.createHash("sha256").update(JSON.stringify(report)).digest("hex");
   return report;
 }
@@ -654,17 +701,72 @@ export const runPaperIntegrityAudit = runBylineIntegrityAudit;
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2);
-  const inIdx = args.indexOf("--input");
-  if (inIdx === -1 || !args[inIdx + 1]) {
-    console.error("Usage: byline-audit --input <audit-spec.json> [--out <report.json>]");
+  const getArg = (flag) => {
+    const idx = args.indexOf(flag);
+    return idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith("--") ? args[idx + 1] : null;
+  };
+  const inputPath = getArg("--input");
+  if (!inputPath) {
+    console.error(
+      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]]"
+    );
     process.exit(2);
   }
-  const spec = JSON.parse(fs.readFileSync(args[inIdx + 1], "utf8"));
+  const spec = JSON.parse(fs.readFileSync(inputPath, "utf8"));
   const report = runBylineIntegrityAudit(spec);
-  const outIdx = args.indexOf("--out");
-  if (outIdx !== -1 && args[outIdx + 1]) {
-    fs.writeFileSync(args[outIdx + 1], JSON.stringify(report, null, 2), "utf8");
+  const outPath = getArg("--out");
+  if (outPath) {
+    fs.writeFileSync(outPath, JSON.stringify(report, null, 2), "utf8");
   }
+
+  const exportDir = getArg("--export-tic");
+  const wantPush = args.includes("--push-tic");
+  const confirmPush = args.includes("--confirm-public-push");
+  const dryRunPush = args.includes("--dry-run-push");
+  const allowPreprint = args.includes("--allow-preprint");
+  const reviewerAlias = getArg("--reviewer-alias");
+  const endpoint = getArg("--tic-endpoint") || DEFAULT_TIC_ENDPOINT;
+
+  if (exportDir || wantPush) {
+    const exp = buildTicLineageExport(spec, report, {
+      allowPreprintExport: allowPreprint || undefined,
+      reviewerAlias: reviewerAlias || undefined,
+    });
+    if (exp.status !== "READY") {
+      report.ticExport = { status: exp.status, eligible: false, reasons: exp.reasons };
+    } else {
+      const targetDir = exportDir || "./tic_export";
+      const written = writeTicLineageExport(exp, targetDir);
+      report.ticExport = {
+        status: exp.status,
+        batchId: exp.batchId,
+        zipPath: written.zipPath,
+        zipBytes: exp.zipBytes,
+        zipSha256: exp.zipSha256,
+        submitReceiptLine: exp.submitReceiptLine,
+        counts: exp.manifest.counts,
+      };
+      if (wantPush) {
+        if (!confirmPush) {
+          report.ticPush = {
+            status: "BLOCKED_MISSING_CONFIRMATION",
+            message: "Pass --confirm-public-push alongside --push-tic to explicitly authorize uploading ONLY the verified public TIC-*.zip.",
+          };
+        } else {
+          report.ticPush = await pushTicExportZip(exp, {
+            confirmPublicPush: true,
+            dryRun: dryRunPush,
+            endpoint,
+            receiptDir: targetDir,
+          });
+        }
+      }
+    }
+    if (outPath) {
+      fs.writeFileSync(outPath, JSON.stringify(report, null, 2), "utf8");
+    }
+  }
+
   console.log(JSON.stringify(report, null, 2));
   process.exit(report.status === "BLOCK_HARD_CONTRADICTION" ? 1 : 0);
 }

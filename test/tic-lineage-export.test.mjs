@@ -1,0 +1,238 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+
+import {
+  runPaperIntegrityAudit,
+  extractE1FromManuscript,
+  buildTicLineageExport,
+  writeTicLineageExport,
+  pushTicExportZip,
+  TIC_BLIND_BATCH_SCHEMA,
+  TIC_E2_ATTESTATION_SCHEMA,
+} from "../bin/paper-audit.mjs";
+
+const SAMPLE_PUBLISHED_SPEC = {
+  text: [
+    "# 1. Introduction",
+    "Transformer architectures have reshaped sequence modeling across natural language processing [1]. Earlier work on recurrent networks also discussed long-range dependencies [2].",
+    "",
+    "# 2. Methods",
+    "We adopt and extend the scaled dot-product multi-head self-attention mechanism from [1] inside our encoder architecture, initializing optimization with Adam as described in Kingma and Ba (2015).",
+    "",
+    "# 3. Results",
+    "Our model outperforms the baseline on standard benchmarks with t(48) = 3.20, p = .0024.",
+    "",
+    "# References",
+    "[1] Vaswani et al., Attention Is All You Need, 2017.",
+    "[2] Hochreiter & Schmidhuber, Long Short-Term Memory, 1997.",
+    "[3] Kingma & Ba, Adam: A Method for Stochastic Optimization, 2015.",
+  ].join("\n"),
+  citationsAndIdeas: {
+    inTextCitations: [1, 2],
+    bibliography: [
+      { id: 1, title: "Attention Is All You Need", year: 2017, authors: "Ashish Vaswani; Noam Shazeer", doi: "10.48550/arXiv.1706.03762" },
+      { id: 2, title: "Long Short-Term Memory", year: 1997, authors: "Sepp Hochreiter; Jurgen Schmidhuber", doi: "10.1162/neco.1997.9.8.1735" },
+      { id: 3, title: "Adam: A Method for Stochastic Optimization", year: 2015, authors: "Diederik P. Kingma; Jimmy Ba", doi: "10.48550/arXiv.1412.6980" },
+    ],
+  },
+  ticLineage: {
+    publicationStatus: "published",
+    reviewerAlias: "auditor_v11",
+    citingWork: {
+      id: "OA_W9999999001",
+      title: "Verifiable Lineages in Modern Sequence Models",
+      year: 2026,
+      authors: "Alice Chen; Bob Lin",
+      domain: "Computing & AI",
+      doi: "10.1234/example.2026.001",
+      arxiv_id: "2601.01234",
+    },
+    humanAttestations: [
+      {
+        citedRefId: 1,
+        verdict: "E2_CORE_METHOD",
+        evidenceNote: "Section 2 explicitly adopts and extends multi-head self-attention inside the encoder.",
+      },
+      {
+        citedRefId: 2,
+        verdict: "E2_BACKGROUND_ONLY",
+        evidenceNote: "Cited only once in Introduction as historical context.",
+      },
+    ],
+  },
+};
+
+test("v1.1 E1-auto extraction computes exact CISH v2.2 score & skips References section", () => {
+  const recs = extractE1FromManuscript(SAMPLE_PUBLISHED_SPEC);
+  assert.equal(recs.length, 3);
+
+  const byRef = new Map(recs.map((r) => [r.ref_id, r]));
+  // Ref [1]: Intro (1 mention) + Methods (1 mention, method + substantive) => total=2, method=1, substantive=1 => 2 + 3 + 1.5 = 6.5
+  const r1 = byRef.get(1);
+  assert.equal(r1.total_mentions, 2);
+  assert.equal(r1.method_mentions, 1);
+  assert.equal(r1.substantive_mentions, 1);
+  assert.equal(r1.e1_auto_score, 6.5);
+  assert.equal(r1.role_class, "E1-t_auto_core_candidate");
+
+  // Ref [2]: Intro only (1 mention, 0 method, 0 substantive) => score = 1.0
+  const r2 = byRef.get(2);
+  assert.equal(r2.total_mentions, 1);
+  assert.equal(r2.method_mentions, 0);
+  assert.equal(r2.e1_auto_score, 1.0);
+  assert.equal(r2.role_class, "E1-t_auto_bg_candidate");
+
+  // Ref [3]: Author–Year "Kingma and Ba (2015)" inside Methods => total=1, method=1, substantive=1 => score = 5.5
+  const r3 = byRef.get(3);
+  assert.equal(r3.total_mentions, 1);
+  assert.equal(r3.method_mentions, 1);
+  assert.equal(r3.e1_auto_score, 5.5);
+  assert.equal(r3.role_class, "E1-t_auto_core_candidate");
+});
+
+test("v1.1 privacy gates: blocks unpublished drafts, hard-contradiction papers, and PII/secrets", () => {
+  // 1. Unpublished draft MUST be blocked
+  const unpublished = structuredClone(SAMPLE_PUBLISHED_SPEC);
+  unpublished.ticLineage.publicationStatus = "unpublished";
+  const rUnpub = buildTicLineageExport(unpublished, { status: "PASS", auditDigest: "a".repeat(64) });
+  assert.equal(rUnpub.eligible, false);
+  assert.equal(rUnpub.status, "BLOCKED_PRIVACY_OR_QUARANTINE");
+  assert.ok(rUnpub.reasons.some((x) => x.includes("UNPUBLISHED_MANUSCRIPT_BLOCKED")));
+
+  // 2. Quarantined paper with HARD contradiction MUST be blocked
+  const rBlock = buildTicLineageExport(SAMPLE_PUBLISHED_SPEC, { status: "BLOCK_HARD_CONTRADICTION", auditDigest: "b".repeat(64) });
+  assert.equal(rBlock.eligible, false);
+  assert.ok(rBlock.reasons.some((x) => x.includes("QUARANTINED_BY_INTEGRITY_AUDIT")));
+
+  // 3. PII / secret inside evidence note MUST be blocked fail-closed
+  const leaky = structuredClone(SAMPLE_PUBLISHED_SPEC);
+  leaky.ticLineage.humanAttestations[0].evidenceNote = "Reviewed by reviewer@uni.edu with phone 13800138000";
+  const rPii = buildTicLineageExport(leaky, { status: "PASS", auditDigest: "c".repeat(64) });
+  assert.equal(rPii.eligible, false);
+  assert.equal(rPii.status, "BLOCKED_PII_OR_SECRET_DETECTED");
+});
+
+test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 attestations, and valid PKZIP", () => {
+  const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
+  assert.equal(report.version, "1.1.0");
+  assert.equal(report.ticLineageSummary.exportEligible, true);
+  assert.equal(report.ticLineageSummary.e1CoreCandidates, 2);
+  assert.equal(report.ticLineageSummary.e1BackgroundCandidates, 1);
+
+  const exp = buildTicLineageExport(SAMPLE_PUBLISHED_SPEC, report);
+  assert.equal(exp.status, "READY");
+  assert.equal(exp.blindBatch.schema, TIC_BLIND_BATCH_SCHEMA);
+  assert.equal(exp.blindBatch.blind_mode, true);
+  assert.equal(exp.blindBatch.machine_labels_hidden, true);
+  assert.equal(exp.blindBatch.item_count, 3);
+
+  // CRITICAL blind-review invariant: machine labels MUST NOT appear anywhere in blind_review_batch.json
+  const blindRaw = JSON.stringify(exp.blindBatch);
+  assert.ok(!blindRaw.includes("e1_auto_score"));
+  assert.ok(!blindRaw.includes("role_class"));
+  assert.ok(!blindRaw.includes("method_mentions"));
+  assert.ok(!blindRaw.includes("E1-t_auto_core_candidate"));
+
+  // E2 attestation quorum honesty
+  assert.equal(exp.e2Bundle.schema, TIC_E2_ATTESTATION_SCHEMA);
+  assert.equal(exp.e2Bundle.count, 2);
+  assert.equal(exp.e2Bundle.attestations[0].quorum_status, "single_reviewer_pending_second_blind_quorum");
+
+  // Write to disk & verify ZIP archive integrity using Python stdlib zipfile (cross-implementation validation)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tic-audit-v11-"));
+  try {
+    const written = writeTicLineageExport(exp, tmpDir);
+    assert.ok(fs.existsSync(written.zipPath));
+    assert.ok(fs.existsSync(written.shaPath));
+    const pyCheck = execFileSync(
+      "python",
+      [
+        "-c",
+        `import zipfile, json, sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; names=sorted(z.namelist()); m=json.loads(z.read("manifest.json")); print(",".join(names), "|", m["counts"]["e1_localized_edges"])`,
+        written.zipPath,
+      ],
+      { encoding: "utf8" }
+    ).trim();
+    assert.equal(pyCheck, "blind_review_batch.json,e1_amendments.jsonl,e2_attestations.json,manifest.json | 3");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v1.1 opt-in push enforces confirmation, polite-stops on 429, and verifies SHA-256 receipt end-to-end", async () => {
+  const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
+  const exp = buildTicLineageExport(SAMPLE_PUBLISHED_SPEC, report);
+
+  // Refuses push without explicit confirmPublicPush
+  await assert.rejects(() => pushTicExportZip(exp, { endpoint: "http://127.0.0.1:9999/tic/" }), /confirmPublicPush/);
+
+  // Refuses non-HTTPS remote URL
+  await assert.rejects(
+    () => pushTicExportZip(exp, { confirmPublicPush: true, endpoint: "http://example.com/tic/" }),
+    /non-HTTPS/
+  );
+
+  // Polite stop on HTTP 429 (0 retries)
+  let calls429 = 0;
+  const res429 = await pushTicExportZip(exp, {
+    confirmPublicPush: true,
+    endpoint: "https://triza.cn/tic/",
+    fetchImpl: async () => {
+      calls429 += 1;
+      return new Response("rate limited", { status: 429 });
+    },
+  });
+  assert.equal(res429.status, "PUSH_STOPPED_HTTP_ERROR");
+  assert.equal(res429.httpStatus, 429);
+  assert.equal(calls429, 1);
+
+  // Full end-to-end local HTTP mock server test: POST /tic/seat -> POST /tic/submit-zip
+  let receivedSha = null;
+  let receivedAuth = null;
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/tic/seat") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ token: "test-seat-token-123" }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/tic/submit-zip") {
+      receivedAuth = req.headers.authorization;
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        receivedSha = crypto.createHash("sha256").update(body).digest("hex");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "pending", sha256: receivedSha, batch_id: exp.batchId }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tic-push-v11-"));
+  try {
+    const pushed = await pushTicExportZip(exp, {
+      confirmPublicPush: true,
+      endpoint: `http://127.0.0.1:${port}/tic/`,
+      receiptDir: tmpDir,
+    });
+    assert.equal(pushed.status, "PUSHED_VERIFIED");
+    assert.equal(pushed.shaVerified, true);
+    assert.equal(receivedAuth, "Bearer test-seat-token-123");
+    assert.equal(receivedSha, exp.zipSha256);
+    assert.ok(fs.existsSync(pushed.receiptPath));
+  } finally {
+    server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

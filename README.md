@@ -1,6 +1,6 @@
-# triza-paper-audit (`v1.0.1`)
+# triza-paper-audit (`v1.1.0`)
 
-**100% Local-First, Zero-Cloud, Deterministic Scientific Manuscript & Data Integrity Auditor** (Apache-2.0).
+**100% Local-First, Zero-Cloud-By-Default, Deterministic Scientific Manuscript & Data Integrity Auditor + Fail-Closed TIC (`E1`/`E2`) Lineage Exporter** (Apache-2.0).
 
 Built for authors, PIs, peer reviewers, and journal editors who need to audit unpublished manuscripts, raw tables, and figures **strictly offline on their local machine** without leaking unpublished ideas, trade secrets, or student drafts to third-party cloud APIs.
 
@@ -19,15 +19,31 @@ Built for authors, PIs, peer reviewers, and journal editors who need to audit un
 | **Image Forensics (PaperGuard-style)** | `auditImageForensics` | Pure-JS PNG decoder + **64-bit 2D-DCT pHash** cross-figure duplication (Hamming $\le 8$), **intra-image copy-move** textured block-shift clustering, and PNG/JPEG EXIF editing-software metadata (`Photoshop/GIMP`) | `HARD` / `WARN` |
 | **Engineering & ML Forensics** | `auditHardwareRoofline`, `auditMetricsTable`, `auditPubPeerAndCurveForensics` | GPU TOPS & HBM bandwidth roofline violations, `F1`/`Avg`/`MSE ≥ 1-cos²`, Rank-1 synthetic tables, constant offsets, discrete lattices, cloned rows, ETH-SRI mean-vs-seed & white-noise PRNG residual autocorrelation, Cabanac tortured phrases | `HARD` / `ANOMALY` |
 | **Provenance & Idea Overlap** | `auditDocumentProvenance`, `auditCitationsAndIdeaOverlap` | Content SHA-256 verification, verifiable DOI/arXiv/RFC/URL anchor check, metadata author/timestamp mismatch, 1s batch-compile clusters, citation 1-to-1 reconciliation, and canonical idea-overlap detection | `HARD` / `WARN` |
+| **TIC `E1`/`E2` Lineage Export (`v1.1.0`)** | `extractE1FromManuscript`, `buildTicLineageExport`, `pushTicExportZip` | Deterministic CISH v2.2 `E1-auto` section/usage scoring (`1.0×total + 3.0×method + 1.5×substantive`), blind `tic.micro_review_batch.v1` packaging (machine scores strictly hidden), single-reviewer `E2` attestations (`pending_second_blind_quorum`), fail-closed unpublished/PII/secret/quarantine guards, pure-Node PKZIP export, and explicit opt-in anonymous push to `https://triza.cn/tic/` | `EXPORT` / `BLOCK` |
 
 ---
 
-## Quick Start (100% Offline)
+## Quick Start (100% Offline by Default)
 
 ```bash
 npm test
+
+# 1. Pure offline integrity audit (zero network calls)
 node bin/paper-audit.mjs --input manuscript_audit_spec.json --out audit_report.json
+
+# 2. Audit a PUBLISHED paper and export a local TIC E1/E2 lineage bundle (still 100% offline)
+node bin/paper-audit.mjs --input published_paper_spec.json --out audit_report.json --export-tic ./tic_export
+
+# 3. Explicitly opt in to push ONLY the verified public TIC-AUDIT-*.zip to https://triza.cn/tic/
+node bin/paper-audit.mjs --input published_paper_spec.json --export-tic ./tic_export --push-tic --confirm-public-push
 ```
+
+### Privacy & Scientific Integrity Guards for TIC Export (`v1.1.0`)
+- **Unpublished drafts are hard-blocked**: export requires a verifiable public DOI/arXiv/PMCID/OpenAlex ID AND `publicationStatus: "published"` (or `"preprint"` with explicit `--allow-preprint`).
+- **Quarantined papers cannot pollute TIC**: manuscripts with `BLOCK_HARD_CONTRADICTION` cannot export positive `E1`/`E2` inheritance links.
+- **Fail-closed PII & secret scan**: emails, mobile numbers, API keys, private keys, bearer tokens, and local user paths (`C:\Users\...` / `/home/...`) abort packaging before any ZIP is written.
+- **Strict blind review & quorum honesty**: `blind_review_batch.json` strictly omits all machine scores/labels so external reviewers remain unanchored; human reviewer attestations are tagged `single_reviewer_pending_second_blind_quorum` until a second independent human confirms them in TIC.
+- **Explicit opt-in push only**: zero network traffic unless BOTH `--push-tic` AND `--confirm-public-push` are passed (HTTPS-only, redirect-blocked, `<= 256 KiB`, zero retry on HTTP 401/403/429, byte-for-byte SHA-256 receipt verification).
 
 ### Recommended Layered Screening Workflow
 1. **Batch First Pass**: run `statcheck` + `GRIM` / `GRIMMER` + `auditMetricsTable` + `auditTextAndPlaceholders` on the manuscript text & tables.
