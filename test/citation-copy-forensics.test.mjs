@@ -289,3 +289,37 @@ test("v1.3.0: integrates end-to-end into runPaperIntegrityAudit and formatAuditS
   assert.ok(md.includes("Simkin–Roychowdhury"));
   assert.ok(md.includes("参考文献书目纠偏清单"));
 });
+
+test("v1.3.0 dogfood regression: handles Unicode diacritics, hyphenated surnames, Elsevier DOI parens, and null year", () => {
+  const canonicalCatalog = [
+    {
+      id: "OA_W_BAIN",
+      doi: "10.1016/0005-1098(83)90046-8",
+      title: "Ironies of automation",
+      year: 1983,
+      firstAuthor: "Lisanne Bainbridge",
+    },
+    {
+      id: "OA_W_MC38",
+      doi: "10.3389/fimmu.2023.1102282",
+      title: "MC38 colorectal tumor cell lines from two different sources display substantial differences",
+      year: 2023,
+      firstAuthor: "Barbara Schrörs",
+    },
+    {
+      id: "OA_W_SOHL",
+      doi: "10.48550/arxiv.1503.03585",
+      title: "Deep Unsupervised Learning using Nonequilibrium Thermodynamics",
+      year: 2015,
+      firstAuthor: "Jascha Sohl-Dickstein",
+    },
+  ];
+  const refs = [
+    { refId: "[1]", doi: "https://doi.org/10.1016/0005-1098(83)90046-8", title: "Ironies of automation", year: 1983, firstAuthor: "Bainbridge" },
+    { refId: "[2]", doi: "10.3389/fimmu.2023.1102282", title: "MC38 colorectal tumor cell lines from two different sources display substantial differences", year: 2023, firstAuthor: "Schrors" },
+    { refId: "[3]", doi: "10.48550/arxiv.1503.03585", title: "Deep Unsupervised Learning using Nonequilibrium Thermodynamics", year: null, firstAuthor: "Sohl-Dickstein" },
+  ];
+  const res = auditCitationCopyAndBibIntegrity({ references: refs, canonicalCatalog });
+  assert.equal(res.hallucinatedReferences.length, 0);
+  assert.equal(res.bibCleanupPatches.length, 0);
+});
