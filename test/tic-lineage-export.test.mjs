@@ -161,7 +161,7 @@ test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 att
     assert.ok(fs.existsSync(written.zipPath));
     assert.ok(fs.existsSync(written.shaPath));
     const pyCheck = execFileSync(
-      "python",
+      process.platform === "win32" ? "python" : "python3",
       [
         "-c",
         `import zipfile, json, sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; names=sorted(z.namelist()); m=json.loads(z.read("manifest.json")); print(",".join(names), "|", m["counts"]["e1_localized_edges"])`,

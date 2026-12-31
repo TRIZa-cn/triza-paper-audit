@@ -1,5 +1,6 @@
-# triza-paper-audit (`v1.2.0`)
+# triza-paper-audit (`v1.3.0`)
 
+New in 1.3.0 — local checks for shared bibliography errors, similar citation passages, reference sequences and metadata mismatches. Confirm findings against primary sources before applying suggested corrections. The four-file TIC export retains the 1.1.1 interchange version. Running the ZIP interoperability test requires Python 3.
 **100% Local-First, Zero-Cloud-By-Default, Deterministic Scientific Manuscript & Data Integrity Auditor + Fail-Closed TIC (`E1`/`E2`) Lineage Exporter** (Apache-2.0).
 
 Built for authors, PIs, peer reviewers, and journal editors who need to audit unpublished manuscripts, raw tables, and figures **strictly offline on their local machine** without leaking unpublished ideas, trade secrets, or student drafts to third-party cloud APIs.
