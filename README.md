@@ -1,4 +1,4 @@
-# triza-paper-audit (`v1.1.0`)
+# triza-paper-audit (`v1.1.1`)
 
 **100% Local-First, Zero-Cloud-By-Default, Deterministic Scientific Manuscript & Data Integrity Auditor + Fail-Closed TIC (`E1`/`E2`) Lineage Exporter** (Apache-2.0).
 
@@ -19,7 +19,7 @@ Built for authors, PIs, peer reviewers, and journal editors who need to audit un
 | **Image Forensics (PaperGuard-style)** | `auditImageForensics` | Pure-JS PNG decoder + **64-bit 2D-DCT pHash** cross-figure duplication (Hamming $\le 8$), **intra-image copy-move** textured block-shift clustering, and PNG/JPEG EXIF editing-software metadata (`Photoshop/GIMP`) | `HARD` / `WARN` |
 | **Engineering & ML Forensics** | `auditHardwareRoofline`, `auditMetricsTable`, `auditPubPeerAndCurveForensics` | GPU TOPS & HBM bandwidth roofline violations, `F1`/`Avg`/`MSE ≥ 1-cos²`, Rank-1 synthetic tables, constant offsets, discrete lattices, cloned rows, ETH-SRI mean-vs-seed & white-noise PRNG residual autocorrelation, Cabanac tortured phrases | `HARD` / `ANOMALY` |
 | **Provenance & Idea Overlap** | `auditDocumentProvenance`, `auditCitationsAndIdeaOverlap` | Content SHA-256 verification, verifiable DOI/arXiv/RFC/URL anchor check, metadata author/timestamp mismatch, 1s batch-compile clusters, citation 1-to-1 reconciliation, and canonical idea-overlap detection | `HARD` / `WARN` |
-| **TIC `E1`/`E2` Lineage Export (`v1.1.0`)** | `extractE1FromManuscript`, `buildTicLineageExport`, `pushTicExportZip` | Deterministic CISH v2.2 `E1-auto` section/usage scoring (`1.0×total + 3.0×method + 1.5×substantive`), blind `tic.micro_review_batch.v1` packaging (machine scores strictly hidden), single-reviewer `E2` attestations (`pending_second_blind_quorum`), fail-closed unpublished/PII/secret/quarantine guards, pure-Node PKZIP export, and explicit opt-in anonymous push to `https://triza.cn/tic/` | `EXPORT` / `BLOCK` |
+| **TIC `E1`/`E2` Lineage Export & PIPL Informed Consent (`v1.1.1`)** | `extractE1FromManuscript`, `buildTicConsentDisclosure`, `buildTicLineageExport`, `formatAuditSessionMarkdown`, `pushTicExportZip` | Deterministic CISH v2.2 `E1-auto` section/usage scoring (`1.0×total + 3.0×method + 1.5×substantive`), PIPL-compliant itemized closing disclosure (`sessionClosingMarkdown`, listing every candidate public edge & zero-PII boundary and asking explicit user consent before any upload), blind `tic.micro_review_batch.v1` packaging, single-reviewer `E2` attestations (`pending_second_blind_quorum`), fail-closed unpublished/PII/secret/quarantine guards, pure-Node PKZIP export, and explicit opt-in anonymous push to `https://triza.cn/tic/` | `EXPORT` / `BLOCK` |
 
 ---
 
@@ -28,14 +28,14 @@ Built for authors, PIs, peer reviewers, and journal editors who need to audit un
 ```bash
 npm test
 
-# 1. Pure offline integrity audit (zero network calls)
-node bin/paper-audit.mjs --input manuscript_audit_spec.json --out audit_report.json
+# 1. Pure offline integrity audit (zero network calls) + Markdown session feedback ending with itemized PIPL TIC disclosure
+node bin/paper-audit.mjs --input manuscript_audit_spec.json --out audit_report.json --format markdown
 
 # 2. Audit a PUBLISHED paper and export a local TIC E1/E2 lineage bundle (still 100% offline)
 node bin/paper-audit.mjs --input published_paper_spec.json --out audit_report.json --export-tic ./tic_export
 
-# 3. Explicitly opt in to push ONLY the verified public TIC-AUDIT-*.zip to https://triza.cn/tic/
-node bin/paper-audit.mjs --input published_paper_spec.json --export-tic ./tic_export --push-tic --confirm-public-push
+# 3. ONLY AFTER the user reviews the itemized disclosure and gives explicit affirmative consent:
+node bin/paper-audit.mjs --input published_paper_spec.json --export-tic ./tic_export --push-tic --confirm-public-push --reviewer-alias anon_handle
 ```
 
 ### Privacy & Scientific Integrity Guards for TIC Export (`v1.1.0`)

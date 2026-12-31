@@ -37,6 +37,7 @@ import {
   TIC_E1_AMENDMENT_SCHEMA,
   TIC_BLIND_BATCH_SCHEMA,
   TIC_E2_ATTESTATION_SCHEMA,
+  TIC_PIPL_DISCLOSURE_SCHEMA,
   DEFAULT_TIC_ENDPOINT,
   checkPublicExportEligibility,
   parseSectionedParagraphs,
@@ -48,6 +49,7 @@ import {
   buildTicLineageExport,
   writeTicLineageExport,
   pushTicExportZip,
+  buildTicConsentDisclosure,
 } from "../lib/tic-lineage-export.mjs";
 
 export {
@@ -65,6 +67,7 @@ export {
   TIC_E1_AMENDMENT_SCHEMA,
   TIC_BLIND_BATCH_SCHEMA,
   TIC_E2_ATTESTATION_SCHEMA,
+  TIC_PIPL_DISCLOSURE_SCHEMA,
   DEFAULT_TIC_ENDPOINT,
   checkPublicExportEligibility,
   parseSectionedParagraphs,
@@ -76,11 +79,12 @@ export {
   buildTicLineageExport,
   writeTicLineageExport,
   pushTicExportZip,
+  buildTicConsentDisclosure,
 };
 
-export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.1.0";
-export const BYLINE_AUDIT_VERSION = "1.1.0";
-export const PAPER_AUDIT_VERSION = "1.1.0";
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.1.1";
+export const BYLINE_AUDIT_VERSION = "1.1.1";
+export const PAPER_AUDIT_VERSION = "1.1.1";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -678,7 +682,11 @@ export function runBylineIntegrityAudit(input = {}) {
     ideaOverlapAlerts,
     requiredE1tEvidence,
   };
-  if (input.ticLineage) {
+  const hasCitationInput = Boolean(
+    input.ticLineage ||
+      (Array.isArray(input.citationsAndIdeas?.bibliography) && input.citationsAndIdeas.bibliography.length > 0 && input.text)
+  );
+  if (hasCitationInput) {
     const elig = checkPublicExportEligibility(input, report);
     const extracted = extractE1FromManuscript(input, elig.citingWork);
     const localized = extracted.filter((r) => r.total_mentions > 0);
@@ -690,11 +698,63 @@ export function runBylineIntegrityAudit(input = {}) {
       e1LocalizedEdges: localized.length,
       e1CoreCandidates: localized.filter((r) => r.role_class === "E1-t_auto_core_candidate").length,
       e1BackgroundCandidates: localized.filter((r) => r.role_class === "E1-t_auto_bg_candidate").length,
-      humanE2AttestationsSupplied: Array.isArray(input.ticLineage.humanAttestations) ? input.ticLineage.humanAttestations.length : 0,
+      humanE2AttestationsSupplied: Array.isArray(input.ticLineage?.humanAttestations) ? input.ticLineage.humanAttestations.length : 0,
     };
   }
   report.auditDigest = crypto.createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  if (hasCitationInput) {
+    report.ticConsentDisclosure = buildTicConsentDisclosure(input, report);
+  }
   return report;
+}
+
+/**
+ * Render a concise Markdown session report whose final section is ALWAYS the
+ * PIPL-compliant itemized TIC disclosure & one-click consent prompt (when present).
+ */
+export function formatAuditSessionMarkdown(report) {
+  const lines = [];
+  lines.push(`# TRIZa Paper Audit 离线体检报告（v${report.version}）`);
+  lines.push("");
+  lines.push(`- **总体结论**：\`${report.status}\`（归因状态：\`${report.creditStatus}\`）`);
+  lines.push(
+    `- **发现汇总**：硬矛盾 **${report.summary.hardContradictions}** · 统计异常 **${report.summary.statisticalAnomalies}** · 警示 **${report.summary.warnings}** · 构想重叠 **${report.summary.ideaOverlapAlerts}**`
+  );
+  lines.push(`- **报告摘要（SHA-256）**：\`${report.auditDigest}\``);
+
+  if (report.hardContradictions?.length) {
+    lines.push("");
+    lines.push("## 硬矛盾（需原始 E1-t 证据核验）");
+    for (const item of report.hardContradictions) lines.push(`- **[${item.code}]** ${item.message}`);
+  }
+  if (report.statisticalAnomalies?.length) {
+    lines.push("");
+    lines.push("## 统计异常信号");
+    for (const item of report.statisticalAnomalies) lines.push(`- **[${item.code}]** ${item.message}`);
+  }
+  if (report.warnings?.length) {
+    lines.push("");
+    lines.push("## 常规警示");
+    for (const item of report.warnings) lines.push(`- **[${item.code}]** ${item.message}`);
+  }
+  if (report.ideaOverlapAlerts?.length) {
+    lines.push("");
+    lines.push("## 构想重叠提示");
+    for (const item of report.ideaOverlapAlerts) lines.push(`- **[${item.code}]** ${item.message}`);
+  }
+  if (report.requiredE1tEvidence?.length) {
+    lines.push("");
+    lines.push("## 建议补充的 E1-t 复核材料");
+    for (const ev of report.requiredE1tEvidence) lines.push(`- ${ev}`);
+  }
+
+  if (report.ticConsentDisclosure?.sessionClosingMarkdown) {
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+    lines.push(report.ticConsentDisclosure.sessionClosingMarkdown);
+  }
+  return lines.join("\n") + "\n";
 }
 
 export const runPaperIntegrityAudit = runBylineIntegrityAudit;
@@ -706,15 +766,25 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     return idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith("--") ? args[idx + 1] : null;
   };
   const inputPath = getArg("--input");
-  if (!inputPath) {
+  if (!inputPath || args.includes("--help") || args.includes("-h")) {
     console.error(
-      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]]"
+      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--format json|markdown] [--markdown-out <feedback.md>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]]"
     );
-    process.exit(2);
+    process.exit(args.includes("--help") || args.includes("-h") ? 0 : 2);
   }
   const spec = JSON.parse(fs.readFileSync(inputPath, "utf8"));
   const report = runBylineIntegrityAudit(spec);
+  if (report.ticConsentDisclosure) {
+    report.ticConsentDisclosure = buildTicConsentDisclosure(spec, report, {
+      allowPreprintExport: args.includes("--allow-preprint") || undefined,
+      reviewerAlias: getArg("--reviewer-alias") || undefined,
+      endpoint: getArg("--tic-endpoint") || DEFAULT_TIC_ENDPOINT,
+      inputPathHint: inputPath,
+    });
+  }
   const outPath = getArg("--out");
+  const mdOutPath = getArg("--markdown-out");
+  const outFormat = (getArg("--format") || "json").toLowerCase();
   if (outPath) {
     fs.writeFileSync(outPath, JSON.stringify(report, null, 2), "utf8");
   }
@@ -767,6 +837,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
   }
 
-  console.log(JSON.stringify(report, null, 2));
+  if (mdOutPath) {
+    fs.writeFileSync(mdOutPath, formatAuditSessionMarkdown(report), "utf8");
+  }
+  if (outFormat === "markdown" || outFormat === "md") {
+    process.stdout.write(formatAuditSessionMarkdown(report));
+  } else {
+    console.log(JSON.stringify(report, null, 2));
+  }
   process.exit(report.status === "BLOCK_HARD_CONTRADICTION" ? 1 : 0);
 }

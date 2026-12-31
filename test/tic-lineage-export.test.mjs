@@ -11,10 +11,13 @@ import {
   runPaperIntegrityAudit,
   extractE1FromManuscript,
   buildTicLineageExport,
+  buildTicConsentDisclosure,
+  formatAuditSessionMarkdown,
   writeTicLineageExport,
   pushTicExportZip,
   TIC_BLIND_BATCH_SCHEMA,
   TIC_E2_ATTESTATION_SCHEMA,
+  TIC_PIPL_DISCLOSURE_SCHEMA,
 } from "../bin/paper-audit.mjs";
 
 const SAMPLE_PUBLISHED_SPEC = {
@@ -127,7 +130,7 @@ test("v1.1 privacy gates: blocks unpublished drafts, hard-contradiction papers, 
 
 test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 attestations, and valid PKZIP", () => {
   const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
-  assert.equal(report.version, "1.1.0");
+  assert.equal(report.version, "1.1.1");
   assert.equal(report.ticLineageSummary.exportEligible, true);
   assert.equal(report.ticLineageSummary.e1CoreCandidates, 3);
   assert.equal(report.ticLineageSummary.e1BackgroundCandidates, 1);
@@ -240,6 +243,63 @@ test("v1.1 opt-in push enforces confirmation, polite-stops on 429, and verifies 
     assert.ok(fs.existsSync(pushed.receiptPath));
   } finally {
     server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v1.1.1 PIPL informed-consent disclosure itemizes every candidate TIC edge and enforces fail-closed blocking", () => {
+  // 1. Published clean paper -> canOneClickSubmit=true, itemizes all 4 edges + PIPL zero-PII boundary + explicit consent prompt
+  const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
+  const disc = report.ticConsentDisclosure;
+  assert.ok(disc);
+  assert.equal(disc.schema, TIC_PIPL_DISCLOSURE_SCHEMA);
+  assert.equal(disc.offlineOnly, true);
+  assert.equal(disc.canOneClickSubmit, true);
+  assert.equal(disc.piiDetected, false);
+  assert.equal(disc.candidateEdges.length, 4);
+  assert.equal(disc.counts.e1CoreCandidates, 3);
+  assert.equal(disc.counts.e1BackgroundCandidates, 1);
+  assert.equal(disc.counts.e2SingleReviewerAttestations, 2);
+
+  const md = formatAuditSessionMarkdown(report);
+  assert.ok(md.includes("中华人民共和国个人信息保护法"));
+  assert.ok(md.includes("Attention Is All You Need"));
+  assert.ok(md.includes("Long Short-Term Memory"));
+  assert.ok(md.includes("Adam: A Method for Stochastic Optimization"));
+  assert.ok(md.includes("Seal: Semantic Aware Image Watermarking"));
+  assert.ok(md.includes("绝不上传"));
+  assert.ok(md.includes("是否同意将上方逐条列明的 4 条公开文献谱系数据一键提交至「倕思薪火（TIC）」"));
+  assert.ok(md.includes("同意一键提交 TIC"));
+
+  // 2. Unpublished draft -> MUST auto-block one-click submission and state why
+  const unpub = structuredClone(SAMPLE_PUBLISHED_SPEC);
+  unpub.ticLineage.publicationStatus = "unpublished";
+  const rUnpub = runPaperIntegrityAudit(unpub);
+  assert.equal(rUnpub.ticConsentDisclosure.canOneClickSubmit, false);
+  assert.ok(rUnpub.ticConsentDisclosure.sessionClosingMarkdown.includes("已自动拦截"));
+  assert.ok(!rUnpub.ticConsentDisclosure.sessionClosingMarkdown.includes("同意一键提交 TIC"));
+
+  // 3. PII leak inside evidence note -> MUST set piiDetected=true and block one-click submission
+  const leaky = structuredClone(SAMPLE_PUBLISHED_SPEC);
+  leaky.ticLineage.humanAttestations[0].evidenceNote = "Contact alice@uni.edu or 13900139000 for details";
+  const rLeaky = runPaperIntegrityAudit(leaky);
+  assert.equal(rLeaky.ticConsentDisclosure.canOneClickSubmit, false);
+  assert.equal(rLeaky.ticConsentDisclosure.piiDetected, true);
+  assert.ok(rLeaky.ticConsentDisclosure.sessionClosingMarkdown.includes("检出"));
+
+  // 4. CLI --format markdown outputs closing PIPL section directly
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tic-md-v111-"));
+  try {
+    const specFile = path.join(tmpDir, "spec.json");
+    fs.writeFileSync(specFile, JSON.stringify(SAMPLE_PUBLISHED_SPEC), "utf8");
+    const outMd = execFileSync(
+      process.execPath,
+      [path.resolve("bin/paper-audit.mjs"), "--input", specFile, "--format", "markdown"],
+      { encoding: "utf8" }
+    );
+    assert.ok(outMd.includes("# TRIZa Paper Audit 离线体检报告（v1.1.1）"));
+    assert.ok(outMd.includes("请问您是否同意将上方逐条列明的 4 条公开文献谱系数据一键提交至「倕思薪火（TIC）」"));
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
