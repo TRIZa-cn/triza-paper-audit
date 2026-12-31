@@ -59,6 +59,15 @@ import {
   buildUpstream2HopConsentDisclosure,
   runUpstreamTwoHopAudit,
 } from "../lib/upstream-2hop-audit.mjs";
+import {
+  CITATION_COPY_SCHEMA,
+  computeBibDiscrepancies,
+  detectErrorPropagatingReferenceCopy,
+  detectCitationTextCopy,
+  detectReferenceBlockClone,
+  detectHallucinatedReferences,
+  auditCitationCopyAndBibIntegrity,
+} from "../lib/citation-copy-forensics.mjs";
 
 export {
   auditStatcheck,
@@ -78,6 +87,7 @@ export {
   TIC_PIPL_DISCLOSURE_SCHEMA,
   UPSTREAM_2HOP_SCHEMA,
   UPSTREAM_PIPL_DISCLOSURE_SCHEMA,
+  CITATION_COPY_SCHEMA,
   DEFAULT_TIC_ENDPOINT,
   checkPublicExportEligibility,
   parseSectionedParagraphs,
@@ -94,11 +104,17 @@ export {
   parseJatsXmlToSpecText,
   buildUpstream2HopConsentDisclosure,
   runUpstreamTwoHopAudit,
+  computeBibDiscrepancies,
+  detectErrorPropagatingReferenceCopy,
+  detectCitationTextCopy,
+  detectReferenceBlockClone,
+  detectHallucinatedReferences,
+  auditCitationCopyAndBibIntegrity,
 };
 
-export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.2.0";
-export const BYLINE_AUDIT_VERSION = "1.2.0";
-export const PAPER_AUDIT_VERSION = "1.2.0";
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.3.0";
+export const BYLINE_AUDIT_VERSION = "1.3.0";
+export const PAPER_AUDIT_VERSION = "1.3.0";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -627,6 +643,21 @@ export function runBylineIntegrityAudit(input = {}) {
   const fd = auditFdrsDigitScreening(input.forensics?.fdrsDatasets || []);
   const im = auditImageForensics(input.images || []);
 
+  const hasCitationCopyInput = Boolean(
+    input.citationCopyAudit ||
+      (Array.isArray(input.references) && input.references.length > 0) ||
+      (Array.isArray(input.intermediatePapers) && input.intermediatePapers.length > 0) ||
+      (Array.isArray(input.citingContexts) && input.citingContexts.length > 0)
+  );
+  const ccRes = hasCitationCopyInput ? auditCitationCopyAndBibIntegrity(input) : null;
+  const ccHardCodes = new Set([
+    "DOI_RESOLVE_NOT_FOUND",
+    "DOI_TITLE_MISMATCH_FRANKENSTEIN",
+    "FRANKENSTEIN_AUTHOR_YEAR_MISMATCH",
+  ]);
+  const ccHard = ccRes ? ccRes.findings.filter((x) => ccHardCodes.has(x.code)) : [];
+  const ccWarns = ccRes ? ccRes.findings.filter((x) => !ccHardCodes.has(x.code)) : [];
+
   const hardContradictions = [
     ...hw.hard,
     ...mt.hard,
@@ -640,6 +671,7 @@ export function runBylineIntegrityAudit(input = {}) {
     ...rn.hard,
     ...im.hard,
     ...ci.citationIssues.filter((x) => x.severity === "HARD"),
+    ...ccHard,
   ];
   const statisticalAnomalies = [...mt.anomalies, ...pp.anomalies, ...ca.anomalies, ...sp.anomalies, ...fd.anomalies];
   const warnings = [
@@ -649,6 +681,7 @@ export function runBylineIntegrityAudit(input = {}) {
     ...sc.warns,
     ...im.warns,
     ...ci.citationIssues.filter((x) => x.severity !== "HARD"),
+    ...ccWarns,
   ];
   const ideaOverlapAlerts = ci.ideaOverlapAlerts;
 
@@ -678,6 +711,9 @@ export function runBylineIntegrityAudit(input = {}) {
   if (ideaOverlapAlerts.length > 0) {
     requiredE1tEvidence.push("Explicit novelty-delta statement or citation/node_alias_merge PR linking to overlapping prior canonical ideas.");
   }
+  if (ccRes && (ccRes.findings.length > 0 || ccRes.bibCleanupPatches.length > 0)) {
+    requiredE1tEvidence.push("Verify flagged copied/hallucinated references directly against primary sources (DOI/publisher PDF), rewrite any near-verbatim citing text, and apply bibliography auto-fix corrections.");
+  }
 
   const report = {
     schema: AUDIT_SCHEMA,
@@ -696,6 +732,9 @@ export function runBylineIntegrityAudit(input = {}) {
     ideaOverlapAlerts,
     requiredE1tEvidence,
   };
+  if (ccRes) {
+    report.citationCopyForensics = ccRes;
+  }
   const hasCitationInput = Boolean(
     input.ticLineage ||
       (Array.isArray(input.citationsAndIdeas?.bibliography) && input.citationsAndIdeas.bibliography.length > 0 && input.text)
@@ -762,6 +801,10 @@ export function formatAuditSessionMarkdown(report) {
     for (const ev of report.requiredE1tEvidence) lines.push(`- ${ev}`);
   }
 
+  if (report.citationCopyForensics?.summaryMarkdown) {
+    lines.push("");
+    lines.push(report.citationCopyForensics.summaryMarkdown);
+  }
   if (report.ticConsentDisclosure?.sessionClosingMarkdown) {
     lines.push("");
     lines.push("---");

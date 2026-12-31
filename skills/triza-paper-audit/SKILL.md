@@ -3,7 +3,7 @@ name: triza-paper-audit
 description: Local-first 100% offline scientific paper integrity auditor with mandatory PIPL-compliant itemized TIC open-lineage disclosure and explicit opt-in one-click submission.
 ---
 
-# TRIZa Paper Audit (`v1.2.0`) — Agent 会话交互规范
+# TRIZa Paper Audit (`v1.3.0`) — Agent 会话交互规范
 
 当你在会话中受用户委托使用 `triza-paper-audit` 审计一篇论文、预印本或手稿时，必须严格遵守以下两段式隐私与合规流程：
 
@@ -35,7 +35,16 @@ description: Local-first 100% offline scientific paper integrity auditor with ma
    - 仅拉取 `O` 正文方法段核心引用的公开论文 `A`（OpenAlex + ar5iv / Europe PMC 公开全文），深读其上游 `B`，为 `O` 输出撤稿穿透预警、漏引奠基源头 `B` 提醒与二手综述提示；
    - 为每篇无撤稿、有全文 `A → B` 的公开论文 `A` 生成**相互独立的单篇公开包**，在会话末尾按 PIPL 规范逐篇列出供用户**按编号勾选**（防多篇小众文献共现侧信道指纹）。
 
-## 第四步：仅在用户明确回复“同意”后执行一键提交
+## 第四步：参考文献传抄、幻觉与书目纠偏副产品体检（`v1.3.0`，100% 本地离线）
+
+在离线审计手稿 `O`（或结合二跳上游体检已拉取的公开中间文献 `A` 与标准书目 `B*`）时，`triza-paper-audit v1.3.0` 新增 `lib/citation-copy-forensics.mjs`，全程在本地内存完成 5 项副产品核查（**`O` 永不出本机**）：
+1. **连错复制转引指纹（Simkin–Roychowdhury）**：`O` 与中间文献 `A` 对同一标准文献 `B*` 犯了完全相同的页码/年份/卷期/作者拼写/标题错误 → 标为 `ERROR_PROPAGATING_REFERENCE_COPY`。
+2. **引文/方法文字近重复照搬**：连续 ≥ 8 个实词（自动剔除常见学术套话）或 5-gram Jaccard ≥ 0.35 与 `A` 高度重合 → 标为 `CITATION_TEXT_COPY_SUSPECT`。
+3. **相关工作整块引文克隆**：≥ 4 篇非方法段文献以近乎相同顺序（LCS ≥ 75%）照搬自 `A` → 标为 `REFERENCE_BLOCK_CLONE_SUSPECT`。
+4. **AI 幻觉 / 幽灵 / 拼凑参考文献**：抓出不存在 DOI（`DOI_RESOLVE_NOT_FOUND`）、真 DOI 配假标题（`DOI_TITLE_MISMATCH_FRANKENSTEIN`）、真标题配错作者与错年份（`FRANKENSTEIN_AUTHOR_YEAR_MISMATCH`）及主流期刊查无此文（`GHOST_REFERENCE_UNRESOLVED`）。
+5. **参考文献书目纠偏清单**：对每处错页码、错年份、作者拼写错或缺失 DOI 自动生成投稿前 1 分钟修复建议表。
+
+## 第五步：仅在用户明确回复“同意”后执行一键提交
 
 - 仅当用户在下一轮会话中**明确回复同意提交**（如「同意一键提交 TIC」或针对二跳公开包的「同意提交 TIC 仅选 #1, #3」），才执行带 `--confirm-public-push`（或 `--push-upstream-selected 1,3 --confirm-public-push`）的命令。
 - 提交成功后向用户回传服务端核验通过的 **SHA-256 回执前 8 位**、批次号与入库边数，以便用户保存留证或日后撤回。
