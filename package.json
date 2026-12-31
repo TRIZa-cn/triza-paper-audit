@@ -1,6 +1,6 @@
 {
   "name": "triza-paper-audit",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Local-first, 100% offline scientific manuscript & data integrity auditor (statcheck, GRIM/GRIMMER, Carlisle RCT baseline, SPRITE reconstruction, MT19937 RNG seed matching, FDRS digit screening, PaperGuard-style pHash/copy-move/EXIF image forensics, hardware roofline, provenance, and fail-closed opt-in TIC E1/E2 lineage export).",
   "type": "module",
   "engines": {

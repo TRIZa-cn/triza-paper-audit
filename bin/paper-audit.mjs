@@ -51,6 +51,14 @@ import {
   pushTicExportZip,
   buildTicConsentDisclosure,
 } from "../lib/tic-lineage-export.mjs";
+import {
+  UPSTREAM_2HOP_SCHEMA,
+  UPSTREAM_PIPL_DISCLOSURE_SCHEMA,
+  parseAr5ivHtmlToSpecText,
+  parseJatsXmlToSpecText,
+  buildUpstream2HopConsentDisclosure,
+  runUpstreamTwoHopAudit,
+} from "../lib/upstream-2hop-audit.mjs";
 
 export {
   auditStatcheck,
@@ -68,6 +76,8 @@ export {
   TIC_BLIND_BATCH_SCHEMA,
   TIC_E2_ATTESTATION_SCHEMA,
   TIC_PIPL_DISCLOSURE_SCHEMA,
+  UPSTREAM_2HOP_SCHEMA,
+  UPSTREAM_PIPL_DISCLOSURE_SCHEMA,
   DEFAULT_TIC_ENDPOINT,
   checkPublicExportEligibility,
   parseSectionedParagraphs,
@@ -80,11 +90,15 @@ export {
   writeTicLineageExport,
   pushTicExportZip,
   buildTicConsentDisclosure,
+  parseAr5ivHtmlToSpecText,
+  parseJatsXmlToSpecText,
+  buildUpstream2HopConsentDisclosure,
+  runUpstreamTwoHopAudit,
 };
 
-export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.1.1";
-export const BYLINE_AUDIT_VERSION = "1.1.1";
-export const PAPER_AUDIT_VERSION = "1.1.1";
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.2.0";
+export const BYLINE_AUDIT_VERSION = "1.2.0";
+export const PAPER_AUDIT_VERSION = "1.2.0";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -754,6 +768,12 @@ export function formatAuditSessionMarkdown(report) {
     lines.push("");
     lines.push(report.ticConsentDisclosure.sessionClosingMarkdown);
   }
+  if (report.upstream2HopAudit?.piplDisclosure?.sessionClosingMarkdown) {
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+    lines.push(report.upstream2HopAudit.piplDisclosure.sessionClosingMarkdown);
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -768,7 +788,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const inputPath = getArg("--input");
   if (!inputPath || args.includes("--help") || args.includes("-h")) {
     console.error(
-      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--format json|markdown] [--markdown-out <feedback.md>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]]"
+      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--format json|markdown] [--markdown-out <feedback.md>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]] [--audit-upstream-refs [--max-upstream-refs <K>] [--export-upstream <dir>] [--push-upstream-selected <1,3> --confirm-public-push]]"
     );
     process.exit(args.includes("--help") || args.includes("-h") ? 0 : 2);
   }
@@ -785,10 +805,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const outPath = getArg("--out");
   const mdOutPath = getArg("--markdown-out");
   const outFormat = (getArg("--format") || "json").toLowerCase();
-  if (outPath) {
-    fs.writeFileSync(outPath, JSON.stringify(report, null, 2), "utf8");
-  }
-
   const exportDir = getArg("--export-tic");
   const wantPush = args.includes("--push-tic");
   const confirmPush = args.includes("--confirm-public-push");
@@ -796,6 +812,51 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const allowPreprint = args.includes("--allow-preprint");
   const reviewerAlias = getArg("--reviewer-alias");
   const endpoint = getArg("--tic-endpoint") || DEFAULT_TIC_ENDPOINT;
+
+  // Optional v1.2.0 2-Hop Upstream Lineage Audit (O -> A -> B, strictly opt-in network fetch)
+  if (args.includes("--audit-upstream-refs")) {
+    const maxRefsRaw = getArg("--max-upstream-refs");
+    const exportUpstreamDir = getArg("--export-upstream");
+    const pushSelRaw = getArg("--push-upstream-selected");
+    const pushSelectedIndices = pushSelRaw
+      ? pushSelRaw
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const upRes = await runUpstreamTwoHopAudit(spec, report, {
+      allowUpstreamNetworkFetch: true,
+      maxCoreRefs: maxRefsRaw ? Number(maxRefsRaw) : 8,
+      reviewerAlias: reviewerAlias || undefined,
+      exportDir: exportUpstreamDir || undefined,
+      pushSelectedIndices: confirmPush ? pushSelectedIndices : [],
+      confirmPublicPush: confirmPush,
+      dryRun: dryRunPush,
+      endpoint,
+    });
+    // Strip binary zipBuffers before serializing JSON report
+    report.upstream2HopAudit = {
+      ...upRes,
+      auditedCorePrecursors: upRes.auditedCorePrecursors.map((a) => ({
+        ...a,
+        ticExport: a.ticExport
+          ? {
+              status: a.ticExport.status,
+              batchId: a.ticExport.batchId,
+              zipName: a.ticExport.zipName,
+              zipBytes: a.ticExport.zipBytes,
+              zipSha256: a.ticExport.zipSha256,
+              submitReceiptLine: a.ticExport.submitReceiptLine,
+              counts: a.ticExport.manifest?.counts,
+            }
+          : null,
+      })),
+    };
+  }
+
+  if (outPath) {
+    fs.writeFileSync(outPath, JSON.stringify(report, null, 2), "utf8");
+  }
 
   if (exportDir || wantPush) {
     const exp = buildTicLineageExport(spec, report, {

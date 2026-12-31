@@ -3,7 +3,7 @@ name: triza-paper-audit
 description: Local-first 100% offline scientific paper integrity auditor with mandatory PIPL-compliant itemized TIC open-lineage disclosure and explicit opt-in one-click submission.
 ---
 
-# TRIZa Paper Audit (`v1.1.1`) — Agent 会话交互规范
+# TRIZa Paper Audit (`v1.2.0`) — Agent 会话交互规范
 
 当你在会话中受用户委托使用 `triza-paper-audit` 审计一篇论文、预印本或手稿时，必须严格遵守以下两段式隐私与合规流程：
 
@@ -27,10 +27,15 @@ description: Local-first 100% offline scientific paper integrity auditor with ma
    - 若 `report.ticConsentDisclosure.canOneClickSubmit === true`：明确询问用户**「是否同意将上方列明的 N 条公开谱系数据一键提交至 TIC 补齐？」**，告知回复「同意一键提交 TIC」才执行提交，回复「不同意」或不回复则严格留存本机。
    - 若 `report.ticConsentDisclosure.canOneClickSubmit === false`（例如未发表草稿、缺乏公开文献标识、触发 `BLOCK_HARD_CONTRADICTION` 或检出 PII）：明确告知用户**已自动拦截、零网络外发**，绝不向用户推荐或执行公网提交。
 
-## 第三步：仅在用户明确回复“同意”后执行一键提交
+## 第三步：未发表稿件 `O` 的二跳上游深度体检（`O → A → B`，`v1.2.0`）
 
-- 仅当用户在下一轮会话中**明确回复同意提交**（如「同意一键提交 TIC」），才执行：
-  ```bash
-  node bin/paper-audit.mjs --input <audit-spec.json> --export-tic ./tic_export --push-tic --confirm-public-push --reviewer-alias <用户确认的匿名代号>
-  ```
+当用户审计的是**未发表草稿 / 审稿稿 `O`**（`O → A` 已被自动拦截禁发）时：
+1. 在征得用户同意联网查询公开文献后，可运行 `--audit-upstream-refs --max-upstream-refs 6 --export-upstream ./upstream_tic --format markdown`：
+   - **严守零 `O` 外发**：`O` 全文、标题、`O → A` 与审计摘要永不写入任何外发包；
+   - 仅拉取 `O` 正文方法段核心引用的公开论文 `A`（OpenAlex + ar5iv / Europe PMC 公开全文），深读其上游 `B`，为 `O` 输出撤稿穿透预警、漏引奠基源头 `B` 提醒与二手综述提示；
+   - 为每篇无撤稿、有全文 `A → B` 的公开论文 `A` 生成**相互独立的单篇公开包**，在会话末尾按 PIPL 规范逐篇列出供用户**按编号勾选**（防多篇小众文献共现侧信道指纹）。
+
+## 第四步：仅在用户明确回复“同意”后执行一键提交
+
+- 仅当用户在下一轮会话中**明确回复同意提交**（如「同意一键提交 TIC」或针对二跳公开包的「同意提交 TIC 仅选 #1, #3」），才执行带 `--confirm-public-push`（或 `--push-upstream-selected 1,3 --confirm-public-push`）的命令。
 - 提交成功后向用户回传服务端核验通过的 **SHA-256 回执前 8 位**、批次号与入库边数，以便用户保存留证或日后撤回。

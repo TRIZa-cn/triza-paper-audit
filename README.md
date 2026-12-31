@@ -1,4 +1,4 @@
-# triza-paper-audit (`v1.1.1`)
+# triza-paper-audit (`v1.2.0`)
 
 **100% Local-First, Zero-Cloud-By-Default, Deterministic Scientific Manuscript & Data Integrity Auditor + Fail-Closed TIC (`E1`/`E2`) Lineage Exporter** (Apache-2.0).
 
@@ -20,6 +20,7 @@ Built for authors, PIs, peer reviewers, and journal editors who need to audit un
 | **Engineering & ML Forensics** | `auditHardwareRoofline`, `auditMetricsTable`, `auditPubPeerAndCurveForensics` | GPU TOPS & HBM bandwidth roofline violations, `F1`/`Avg`/`MSE ≥ 1-cos²`, Rank-1 synthetic tables, constant offsets, discrete lattices, cloned rows, ETH-SRI mean-vs-seed & white-noise PRNG residual autocorrelation, Cabanac tortured phrases | `HARD` / `ANOMALY` |
 | **Provenance & Idea Overlap** | `auditDocumentProvenance`, `auditCitationsAndIdeaOverlap` | Content SHA-256 verification, verifiable DOI/arXiv/RFC/URL anchor check, metadata author/timestamp mismatch, 1s batch-compile clusters, citation 1-to-1 reconciliation, and canonical idea-overlap detection | `HARD` / `WARN` |
 | **TIC `E1`/`E2` Lineage Export & PIPL Informed Consent (`v1.1.1`)** | `extractE1FromManuscript`, `buildTicConsentDisclosure`, `buildTicLineageExport`, `formatAuditSessionMarkdown`, `pushTicExportZip` | Deterministic CISH v2.2 `E1-auto` section/usage scoring (`1.0×total + 3.0×method + 1.5×substantive`), PIPL-compliant itemized closing disclosure (`sessionClosingMarkdown`, listing every candidate public edge & zero-PII boundary and asking explicit user consent before any upload), blind `tic.micro_review_batch.v1` packaging, single-reviewer `E2` attestations (`pending_second_blind_quorum`), fail-closed unpublished/PII/secret/quarantine guards, pure-Node PKZIP export, and explicit opt-in anonymous push to `https://triza.cn/tic/` | `EXPORT` / `BLOCK` |
+| **2-Hop Upstream Lineage Audit (`v1.2.0`)** | `runUpstreamTwoHopAudit`, `buildUpstream2HopConsentDisclosure`, `parseAr5ivHtmlToSpecText`, `parseJatsXmlToSpecText` | Keeps unpublished manuscript `O` 100% local while (opt-in) fetching public core method precursors `A` (OpenAlex + ar5iv HTML5 / Europe PMC JATS XML), auditing `A → B` for self-retractions, upstream retracted `B`, secondary review proxies, and foundational origins `B` missing from `O`, and packaging zero-`O`, side-channel-decoupled per-`A` TIC export bundles for per-paper PIPL selection | `ADVISORY` / `EXPORT` |
 
 ---
 
@@ -36,6 +37,9 @@ node bin/paper-audit.mjs --input published_paper_spec.json --out audit_report.js
 
 # 3. ONLY AFTER the user reviews the itemized disclosure and gives explicit affirmative consent:
 node bin/paper-audit.mjs --input published_paper_spec.json --export-tic ./tic_export --push-tic --confirm-public-push --reviewer-alias anon_handle
+
+# 4. For UNPUBLISHED drafts O: keep O 100% local, opt-in 2-hop audit of public core precursors A -> B, and generate decoupled per-A TIC bundles
+node bin/paper-audit.mjs --input unpublished_draft_spec.json --audit-upstream-refs --max-upstream-refs 6 --export-upstream ./upstream_tic --format markdown
 ```
 
 ### Privacy & Scientific Integrity Guards for TIC Export (`v1.1.0`)
