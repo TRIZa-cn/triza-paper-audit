@@ -1,0 +1,30 @@
+name: Publish verified TRIZa Paper Audit 1.1.1
+on:
+  push:
+    branches: ['release/standalone-v1.1.1']
+permissions:
+  contents: write
+concurrency: triza-paper-audit-1.1.1
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify tag and package before creating release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v1.1.1" --jq .sha)" = "a31dc281248b680727986cc008460d16aeab651e"
+          for f in triza-paper-audit-1.1.1.zip triza-paper-audit-1.1.1.zip.sha256 README.md; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/releases/1.1.1/$f?ref=$GITHUB_SHA" > "$f"
+          done
+          printf '%s  %s\n' '03b04a042ad90ed27202108dd1f34f7f01c5db5838632dcb9f695a27a95d9f1b' 'triza-paper-audit-1.1.1.zip' | cmp - 'triza-paper-audit-1.1.1.zip.sha256'
+          sha256sum -c 'triza-paper-audit-1.1.1.zip.sha256'
+          gh release create 'v1.1.1' --verify-tag --title 'TRIZa Paper Audit 1.1.1' --notes-file README.md 'triza-paper-audit-1.1.1.zip' 'triza-paper-audit-1.1.1.zip.sha256'
+          mkdir check
+          gh release download 'v1.1.1' -p 'triza-paper-audit-1.1.1.zip*' -D check
+          cmp 'check/triza-paper-audit-1.1.1.zip' 'triza-paper-audit-1.1.1.zip'
+          cmp 'check/triza-paper-audit-1.1.1.zip.sha256' 'triza-paper-audit-1.1.1.zip.sha256'
