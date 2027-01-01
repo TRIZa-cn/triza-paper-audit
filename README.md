@@ -1,4 +1,6 @@
-# triza-paper-audit (`v1.2.0`)
+# triza-paper-audit (`v1.3.1`)
+
+1.3.1 从 package.json 读取版本。已发表论文的作者可缺省，上传前需补齐发表年份。仅在确认公开范围后提交，失败时请保留原包与摘要，勿重复投递。
 
 **100% Local-First, Zero-Cloud-By-Default, Deterministic Scientific Manuscript & Data Integrity Auditor + Fail-Closed TIC (`E1`/`E2`) Lineage Exporter** (Apache-2.0).
 

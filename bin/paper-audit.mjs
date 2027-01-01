@@ -113,8 +113,9 @@ export {
 };
 
 export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.3.0";
-export const BYLINE_AUDIT_VERSION = "1.3.0";
-export const PAPER_AUDIT_VERSION = "1.3.0";
+import { VERSION } from "../lib/version.mjs";
+export const BYLINE_AUDIT_VERSION = VERSION;
+export const PAPER_AUDIT_VERSION = VERSION;
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },

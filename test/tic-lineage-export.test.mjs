@@ -130,7 +130,7 @@ test("v1.1 privacy gates: blocks unpublished drafts, hard-contradiction papers, 
 
 test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 attestations, and valid PKZIP", () => {
   const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
-  assert.equal(report.version, "1.3.0");
+  assert.equal(report.version, "1.3.1");
   assert.equal(report.ticLineageSummary.exportEligible, true);
   assert.equal(report.ticLineageSummary.e1CoreCandidates, 3);
   assert.equal(report.ticLineageSummary.e1BackgroundCandidates, 1);
@@ -161,7 +161,7 @@ test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 att
     assert.ok(fs.existsSync(written.zipPath));
     assert.ok(fs.existsSync(written.shaPath));
     const pyCheck = execFileSync(
-      "python",
+      process.platform === "win32" ? "python" : "python3",
       [
         "-c",
         `import zipfile, json, sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; names=sorted(z.namelist()); m=json.loads(z.read("manifest.json")); print(",".join(names), "|", m["counts"]["e1_localized_edges"])`,
@@ -203,6 +203,12 @@ test("v1.1 opt-in push enforces confirmation, polite-stops on 429, and verifies 
   assert.equal(calls429, 1);
 
   // Full end-to-end local HTTP mock server test: POST /tic/seat -> POST /tic/submit-zip
+  const version = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url))).version;
+  assert.equal(exp.manifest.tool_version, version);
+  assert.ok(exp.amendments.every(e => e.proposer.startsWith("triza-paper-audit/" + version + " (")));
+  const missing = structuredClone(exp);
+  missing.amendments[0].evidence.cited_work.year=null;
+  await assert.rejects(pushTicExportZip(missing,{confirmPublicPush:true,fetchImpl:()=>assert.fail()}), /PAPER_YEAR_REQUIRED/);
   let receivedSha = null;
   let receivedAuth = null;
   const server = http.createServer((req, res) => {
@@ -217,6 +223,8 @@ test("v1.1 opt-in push enforces confirmation, polite-stops on 429, and verifies 
       req.on("data", (c) => chunks.push(c));
       req.on("end", () => {
         const body = Buffer.concat(chunks);
+        assert.equal(req.headers["x-tic-source"], "triza-paper-audit/" + version);
+        assert.equal(req.headers["user-agent"], req.headers["x-tic-source"]);
         receivedSha = crypto.createHash("sha256").update(body).digest("hex");
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ status: "pending", sha256: receivedSha, batch_id: exp.batchId }));
@@ -297,7 +305,7 @@ test("v1.1.1 PIPL informed-consent disclosure itemizes every candidate TIC edge 
       [path.resolve("bin/paper-audit.mjs"), "--input", specFile, "--format", "markdown"],
       { encoding: "utf8" }
     );
-    assert.ok(outMd.includes("# TRIZa Paper Audit 离线体检报告（v1.3.0）"));
+    assert.ok(outMd.includes("# TRIZa Paper Audit 离线体检报告（v1.3.1）"));
     assert.ok(outMd.includes("请问您是否同意将上方逐条列明的 4 条公开文献谱系数据一键提交至「倕思薪火（TIC）」"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
