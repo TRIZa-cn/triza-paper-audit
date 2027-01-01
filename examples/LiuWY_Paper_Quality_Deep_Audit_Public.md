@@ -61,7 +61,7 @@
 
 ## 五、重点核查 3：参考文献年份与标题拼写核对示例（已剔除数据库误配）
 
-在 41 篇论文的 355 条机器初筛提示中，绝大多数仅为早期论文未印 DOI；另有 50 处与 OpenAlex 记录存在年份或标题字符差异。**经人工复核，自动比对本身存在典型外部库噪声**——例如 OpenAlex 自身把 Levenshtein (1966) 正确拼写 `correcting` OCR 误录为 `currecting`、把美式 `modeling` 与英式 `modelling` 报为差异、或将同名不同版文献误配（如 Pang & Lee 2008 误配为 2016 专著、Di Battista 1999 误配为 1984 论文、BPEL 1.0 误配为 2.0，以及标题内年份 `1898-1990` 被解析器误抓）。下表仅保留**经核实确有参考价值的典型拼写微瑕与预印本/会议/期刊跨年版本差异**（共列代表性示例；任何机器书目建议均须人工确认，切勿盲目自动替换）：
+在 41 篇论文的 355 条机器初筛提示中，绝大多数仅为早期论文未印 DOI；另有 50 处与 OpenAlex 记录存在年份或标题字符差异。**经人工复核，自动比对本身存在典型外部库噪声**——例如 OpenAlex 自身做老文献 OCR 扫描时，把 Levenshtein (1966) 论文标题里正确的英文词 `correcting`（纠错）的第二个字母 `o` 误识别成了 `u`，录成了错词 `currecting`、把美式 `modeling` 与英式 `modelling` 报为差异、或将同名不同版文献误配（如 Pang & Lee 2008 误配为 2016 专著、Di Battista 1999 误配为 1984 论文、BPEL 1.0 误配为 2.0，以及标题内年份 `1898-1990` 被解析器误抓）。下表仅保留**经核实确有参考价值的典型拼写微瑕与预印本/会议/期刊跨年版本差异**（共列代表性示例；任何机器书目建议均须人工确认，切勿盲目自动替换）：
 
 | 论文ID | 论文标题 | 原文引文标题 | 核对发现与说明 |
 | :--- | :--- | :--- | :--- |
@@ -75,7 +75,7 @@
 | P163 | Longitudinal Sales Responses with Online Reviews | The PageRank Citation Ranking: Bringing Order to the Web | 技术报告（1998）与 Stanford InfoLab 归档年份（1999）差异 |
 | P242 | Phishing Web page detection | The Earth Mover’s Distance as a Metric for Image Retrieval | 会议版（ICCV 1998）与期刊版（IJCV 2000）差异 |
 
-> **工具诚实边界提示**：我们在复核这 50 条机器候选时，同步发现了上述 OpenAlex 反向纠错（`currecting`）与跨版本误配问题，已作为 `triza-paper-audit` 后续版本改进白名单与年份消歧规则的真实案例。完整原始机器日志保留于本地 `deep_quality_audit_73.json`。
+> **工具诚实边界提示**：我们在复核这 50 条机器候选时，同步发现了上述 OpenAlex 外部库 OCR 错字（把 `correcting` 里的字母 `o` 误录为 `u` 成错词 `currecting`）与跨版本误配问题，已作为 `triza-paper-audit` 后续版本改进白名单与年份消歧规则的真实案例。完整原始机器日志保留于本地 `deep_quality_audit_73.json`。
 
 ---
 
