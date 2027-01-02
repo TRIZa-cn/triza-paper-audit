@@ -68,6 +68,21 @@ import {
   detectHallucinatedReferences,
   auditCitationCopyAndBibIntegrity,
 } from "../lib/citation-copy-forensics.mjs";
+import {
+  LINEAGECARD_SCHEMA,
+  TRIAGE_REPORT_SCHEMA,
+  TRIAGE_RECEIPT_SCHEMA,
+  TRIAGE_VERSION,
+  VALID_EVIDENCE_TIERS,
+  VALID_EXEMPTION_REASONS,
+  BUILTIN_ARCHIVED_PACKAGES,
+  jcsDumps,
+  parseSoftwareManifestText,
+  buildDraftLineageCard,
+  triageLineageCard,
+  verifyTriageReceipt,
+  formatLineageTriageMarkdown,
+} from "../lib/lineage-card-triage.mjs";
 
 export {
   auditStatcheck,
@@ -110,11 +125,24 @@ export {
   detectReferenceBlockClone,
   detectHallucinatedReferences,
   auditCitationCopyAndBibIntegrity,
+  LINEAGECARD_SCHEMA,
+  TRIAGE_REPORT_SCHEMA,
+  TRIAGE_RECEIPT_SCHEMA,
+  TRIAGE_VERSION,
+  VALID_EVIDENCE_TIERS,
+  VALID_EXEMPTION_REASONS,
+  BUILTIN_ARCHIVED_PACKAGES,
+  jcsDumps,
+  parseSoftwareManifestText,
+  buildDraftLineageCard,
+  triageLineageCard,
+  verifyTriageReceipt,
+  formatLineageTriageMarkdown,
 };
 
-export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.3.0";
-export const BYLINE_AUDIT_VERSION = "1.3.0";
-export const PAPER_AUDIT_VERSION = "1.3.0";
+export const AUDIT_SCHEMA = "triza.paper_audit.integrity_report.v1.4.0";
+export const BYLINE_AUDIT_VERSION = "1.4.0";
+export const PAPER_AUDIT_VERSION = "1.4.0";
 
 export const HARDWARE_SPECS = {
   jetson_orin_nx_8gb_25w: { name: "NVIDIA Jetson Orin NX 8GB (25W)", denseTops: 35, sparseTops: 70, bwGbps: 102.4 },
@@ -658,6 +686,21 @@ export function runBylineIntegrityAudit(input = {}) {
   const ccHard = ccRes ? ccRes.findings.filter((x) => ccHardCodes.has(x.code)) : [];
   const ccWarns = ccRes ? ccRes.findings.filter((x) => !ccHardCodes.has(x.code)) : [];
 
+  // v1.4.0 Pre-Submission LineageCard (+L) Triage (100% offline)
+  const hasTriageInput = Boolean(
+    input.lineageCard ||
+      input.ticLineage ||
+      (Array.isArray(input.softwareDependencies) && input.softwareDependencies.length > 0) ||
+      (Array.isArray(input.softwareManifests) && input.softwareManifests.length > 0) ||
+      (Array.isArray(input.citationsAndIdeas?.bibliography) && input.citationsAndIdeas.bibliography.length > 0 && input.text)
+  );
+  const triageRes = hasTriageInput ? triageLineageCard(input) : null;
+  const triageHard = triageRes
+    ? triageRes.findings
+        .filter((f) => f.severity === "HARD")
+        .map((f) => ({ code: f.code, severity: "HARD", message: f.message, target: f.target }))
+    : [];
+
   const hardContradictions = [
     ...hw.hard,
     ...mt.hard,
@@ -672,6 +715,7 @@ export function runBylineIntegrityAudit(input = {}) {
     ...im.hard,
     ...ci.citationIssues.filter((x) => x.severity === "HARD"),
     ...ccHard,
+    ...triageHard,
   ];
   const statisticalAnomalies = [...mt.anomalies, ...pp.anomalies, ...ca.anomalies, ...sp.anomalies, ...fd.anomalies];
   const warnings = [
@@ -714,6 +758,9 @@ export function runBylineIntegrityAudit(input = {}) {
   if (ccRes && (ccRes.findings.length > 0 || ccRes.bibCleanupPatches.length > 0)) {
     requiredE1tEvidence.push("Verify flagged copied/hallucinated references directly against primary sources (DOI/publisher PDF), rewrite any near-verbatim citing text, and apply bibliography auto-fix corrections.");
   }
+  if (triageHard.length > 0) {
+    requiredE1tEvidence.push("Resolve retracted core methodological dependencies or tampered LineageCard (+L) digests before submission.");
+  }
 
   const report = {
     schema: AUDIT_SCHEMA,
@@ -734,6 +781,9 @@ export function runBylineIntegrityAudit(input = {}) {
   };
   if (ccRes) {
     report.citationCopyForensics = ccRes;
+  }
+  if (triageRes) {
+    report.lineageTriage = triageRes;
   }
   const hasCitationInput = Boolean(
     input.ticLineage ||
@@ -805,6 +855,10 @@ export function formatAuditSessionMarkdown(report) {
     lines.push("");
     lines.push(report.citationCopyForensics.summaryMarkdown);
   }
+  if (report.lineageTriage?.summaryMarkdown) {
+    lines.push("");
+    lines.push(report.lineageTriage.summaryMarkdown);
+  }
   if (report.ticConsentDisclosure?.sessionClosingMarkdown) {
     lines.push("");
     lines.push("---");
@@ -829,14 +883,55 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     return idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith("--") ? args[idx + 1] : null;
   };
   const inputPath = getArg("--input");
+  const triageCardPath = getArg("--triage-lineage-card");
+  const verifyReceiptPath = getArg("--verify-triage-receipt");
+  const watchlistPath = getArg("--watchlist");
+  const emitCardPath = getArg("--emit-lineage-card");
+  const emitReceiptPath = getArg("--emit-triage-receipt");
+
+  if (verifyReceiptPath) {
+    const receiptObj = JSON.parse(fs.readFileSync(verifyReceiptPath, "utf8"));
+    const verification = verifyTriageReceipt(receiptObj);
+    console.log(JSON.stringify(verification, null, 2));
+    process.exit(verification.valid ? 0 : 1);
+  }
+
+  if (triageCardPath && !inputPath) {
+    const cardObj = JSON.parse(fs.readFileSync(triageCardPath, "utf8"));
+    const watchlistObj = watchlistPath ? JSON.parse(fs.readFileSync(watchlistPath, "utf8")) : undefined;
+    const triage = triageLineageCard(cardObj, { watchlist: watchlistObj });
+    const outPath = getArg("--out");
+    const mdOutPath = getArg("--markdown-out");
+    const outFormat = (getArg("--format") || "json").toLowerCase();
+    if (emitReceiptPath && triage.publicReceipt) {
+      fs.writeFileSync(emitReceiptPath, JSON.stringify(triage.publicReceipt, null, 2), "utf8");
+    }
+    if (outPath) fs.writeFileSync(outPath, JSON.stringify(triage, null, 2), "utf8");
+    if (mdOutPath) fs.writeFileSync(mdOutPath, triage.summaryMarkdown + "\n", "utf8");
+    if (outFormat === "markdown" || outFormat === "md") process.stdout.write(triage.summaryMarkdown + "\n");
+    else console.log(JSON.stringify(triage, null, 2));
+    process.exit(triage.status === "BLOCK_CRITICAL_RISK" ? 1 : 0);
+  }
+
   if (!inputPath || args.includes("--help") || args.includes("-h")) {
     console.error(
-      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--format json|markdown] [--markdown-out <feedback.md>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]] [--audit-upstream-refs [--max-upstream-refs <K>] [--export-upstream <dir>] [--push-upstream-selected <1,3> --confirm-public-push]]"
+      "Usage: triza-paper-audit --input <audit-spec.json> [--out <report.json>] [--format json|markdown] [--markdown-out <feedback.md>] [--watchlist <retraction-watchlist.json>] [--emit-lineage-card <card.json>] [--emit-triage-receipt <receipt.json>] [--export-tic <dir>] [--allow-preprint] [--reviewer-alias <alias>] [--push-tic --confirm-public-push [--dry-run-push] [--tic-endpoint <url>]] [--audit-upstream-refs [--max-upstream-refs <K>] [--export-upstream <dir>] [--push-upstream-selected <1,3> --confirm-public-push]]\n" +
+      "   or: triza-paper-audit --triage-lineage-card <card.json> [--watchlist <watchlist.json>] [--emit-triage-receipt <receipt.json>] [--format json|markdown]\n" +
+      "   or: triza-paper-audit --verify-triage-receipt <receipt.json>"
     );
     process.exit(args.includes("--help") || args.includes("-h") ? 0 : 2);
   }
   const spec = JSON.parse(fs.readFileSync(inputPath, "utf8"));
+  if (watchlistPath && !spec.retractionWatchlist) {
+    spec.retractionWatchlist = JSON.parse(fs.readFileSync(watchlistPath, "utf8"));
+  }
   const report = runBylineIntegrityAudit(spec);
+  if (emitCardPath && report.lineageTriage?.draftLineageCard) {
+    fs.writeFileSync(emitCardPath, JSON.stringify(report.lineageTriage.draftLineageCard, null, 2), "utf8");
+  }
+  if (emitReceiptPath && report.lineageTriage?.publicReceipt) {
+    fs.writeFileSync(emitReceiptPath, JSON.stringify(report.lineageTriage.publicReceipt, null, 2), "utf8");
+  }
   if (report.ticConsentDisclosure) {
     report.ticConsentDisclosure = buildTicConsentDisclosure(spec, report, {
       allowPreprintExport: args.includes("--allow-preprint") || undefined,

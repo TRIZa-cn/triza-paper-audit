@@ -277,7 +277,7 @@ test("v1.3.0: integrates end-to-end into runPaperIntegrityAudit and formatAuditS
   };
 
   const report = runPaperIntegrityAudit(spec);
-  assert.equal(report.version, "1.3.0");
+  assert.equal(report.version, "1.4.0");
   assert.equal(report.status, "BLOCK_HARD_CONTRADICTION");
   assert.equal(report.citationCopyForensics.schema, CITATION_COPY_SCHEMA);
   assert.equal(report.citationCopyForensics.counts.errorPropagatingCopies, 1);

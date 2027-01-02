@@ -130,7 +130,7 @@ test("v1.1 privacy gates: blocks unpublished drafts, hard-contradiction papers, 
 
 test("v1.1 TIC export builds blind micro-review batch (0 machine labels), E2 attestations, and valid PKZIP", () => {
   const report = runPaperIntegrityAudit(SAMPLE_PUBLISHED_SPEC);
-  assert.equal(report.version, "1.3.0");
+  assert.equal(report.version, "1.4.0");
   assert.equal(report.ticLineageSummary.exportEligible, true);
   assert.equal(report.ticLineageSummary.e1CoreCandidates, 3);
   assert.equal(report.ticLineageSummary.e1BackgroundCandidates, 1);
@@ -297,7 +297,7 @@ test("v1.1.1 PIPL informed-consent disclosure itemizes every candidate TIC edge 
       [path.resolve("bin/paper-audit.mjs"), "--input", specFile, "--format", "markdown"],
       { encoding: "utf8" }
     );
-    assert.ok(outMd.includes("# TRIZa Paper Audit 离线体检报告（v1.3.0）"));
+    assert.ok(outMd.includes("# TRIZa Paper Audit 离线体检报告（v1.4.0）"));
     assert.ok(outMd.includes("请问您是否同意将上方逐条列明的 4 条公开文献谱系数据一键提交至「倕思薪火（TIC）」"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
